@@ -1,0 +1,77 @@
+name: Weekly Economix update
+
+on:
+  schedule:
+    - cron: '17 15 * * 0'
+      timezone: Europe/Zagreb
+  workflow_dispatch:
+
+concurrency: economix-data
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    outputs:
+      regressions: ${{ steps.collect.outputs.regressions }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/snapshots/*
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - run: python -m pip install --timeout 30 requests openpyxl xlrd pandas pypdf tzdata
+      - run: python -m unittest tests.test_collector.Snapshots
+      - id: collect
+        run: |
+          python -m tools.weekly
+          echo "regressions=$(paste -sd, regressions.txt)" >> "$GITHUB_OUTPUT"
+      - name: Save validated update
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update economic data $(date -u +%F)"
+          git push origin HEAD:"$GITHUB_REF"
+
+  review:
+    needs: update
+    if: needs.update.outputs.regressions != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+    steps:
+      - name: Report increased failure counts
+        env:
+          COUNTS: ${{ needs.update.outputs.regressions }}
+        run: echo "Failed requests by source (previous -> current) $COUNTS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v6
+        if: env.HAS_KEY == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: collector
+      - uses: openai/codex-action@v1
+        if: env.HAS_KEY == 'true'
+        id: review
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: read-only
+          prompt: |
+            Review only these increases in failed requests (source ID, previous -> current):
+            ${{ needs.update.outputs.regressions }}
+            Check relevant collector source files and matching SOURCE.md rows.
+            In at most 200 words, identify likely causes and checks. Mark uncertainty.
+            Do not edit files or claim live verification.
+      - if: steps.review.outcome == 'success'
+        env:
+          REPORT: ${{ steps.review.outputs.final-message }}
+        run: printf '%s\n' "$REPORT" >> "$GITHUB_STEP_SUMMARY"

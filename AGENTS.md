@@ -269,7 +269,7 @@ Regions overlap: Croatia is in the EU, the euro area and ex-Yugoslavia. A countr
 
 ## 6. Data
 
-The project is local for now: the page, the data and the daily update are all on this PC. Do not build remote access, sharing or hosting until the owner asks for it.
+The page and daily update work locally. GitHub Actions also supports a weekly update on Sunday afternoon. Keep the data private until the owner approves redistribution.
 
 **[A]** Data is stored in `data/` in this repo folder, and the page reads it with relative paths. The full folder can then move to another location without a change.
 
@@ -301,16 +301,14 @@ Defaults:
 
 The dashboard must be able to show any past update, and more than one update a day is possible.
 
-**[A]** Each update writes one complete, self-contained snapshot:
+The first successful update in each calendar quarter writes a complete snapshot. Later updates store changes from that full snapshot. **[A]** Use Europe/Zagreb to determine the quarter.
 
 | File | Content | Rule |
 |---|---|---|
-| `data/snapshots/2026-12-27T170000Z.js` | All data known at that time (UTC) | Written once, never changed or deleted |
+| `data/snapshots/2026-12-27T170000Z.js` | Full snapshot or changes from a named quarterly base (UTC filenames) | Written once, never changed or deleted |
 | `data/index.js` | List of snapshots, for the date control and the update check | Built from the file names, written last |
 
-To show a date, the page loads one file. A card with its own date loads one more. A snapshot holds only what was known at that time, so later data and later revisions cannot appear in it. If one file is damaged, only that update is lost.
-
-A complete copy is affordable because the data is small. A test with synthetic values gave approximately 4 KB for each series in each snapshot. Check the size again when real data exists.
+To show a date, the controller loads at most two files. No update depends on an earlier differential. Damage to a full snapshot affects every update that uses it. Keep the original full files. A reconstructed snapshot holds only what was known at that time.
 
 **[A]** A snapshot contains:
 

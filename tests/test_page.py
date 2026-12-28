@@ -69,7 +69,7 @@ class Page(unittest.TestCase):
         snap = json.loads(json.dumps(self.snap))
         snap["time"] = stamp(name)
         snap["series"]["test.value"] = {"name": "SYNTHETIC TEST", "unit": "points", "freq": "1d", "agg": "last", "topic": "Risks", "geo": "US", "source": "test", "page": "", "retrieved": stamp(name),
-                                        "status": "ok", "last": [snap["axes"]["1d"][-1], value], "points": {k: [100, 100.5, value] for k in snap["axes"]}}
+                                        "status": "ok", "last": [snap["axes"]["1d"][-1], value], "points": {k: [100] * 98 + [100.5, value] for k in snap["axes"]}}
         snapshot.write(self.dir / "data", snap)
 
     def open(self, screen="desktop", clock=False, ready=True):
@@ -495,6 +495,8 @@ class Page(unittest.TestCase):
         p.clock.fast_forward(61000)
         p.wait_for_function("document.querySelector('section[data-id=calendar]').textContent.includes('1.7%')", timeout=10000)
         self.assertEqual(card.locator(".flash + text").all_text_contents(), ["1.7%"])
+        # A small delta can arrive before the first 1.1 second animation has finished.
+        card.locator(".flash").wait_for(state="detached", timeout=4000)
         self.write("2026-12-28T090000Z", 103)
         p.clock.fast_forward(61000)
         p.wait_for_function("economix.wall.latest() === '2026-12-28T090000Z'", timeout=10000)

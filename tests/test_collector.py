@@ -93,6 +93,30 @@ class Periods(unittest.TestCase):
 
 
 class Snapshots(unittest.TestCase):
+    def test_quarterly_base_and_independent_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            snap = {"format": 1, "time": "2027-03-31T21:59:59Z", "axes": {"1d": list(range(100))},
+                    "series": {"x": {"points": {"1d": list(range(100))}, "error": "old"}, "remove": {}}}
+            before = snapshot.write(d, snap)
+            for month, hour in (("03", "22"), ("06", "22"), ("09", "22"), ("12", "23")):
+                # Midnight in Zagreb, still the previous date in UTC.
+                day = "30" if month in ("06", "09") else "31"
+                snap["time"] = f"2027-{month}-{day}T{hour}:00:00Z"
+                base = snapshot.write(d, snap)
+                self.assertNotIn("base", snapshot._file(d, base.name))
+                self.assertEqual(snapshot.read(d, base.name), snap)
+                middle = snapshot.write(d, dict(snap, time=snap["time"].replace(":00Z", ":01Z")))
+                values = list(range(5, 105))
+                values[2:4] = [None, -1]
+                new = dict(snap, time=snap["time"].replace(":00Z", ":02Z"), axes={"1d": list(range(5, 105))},
+                           series={"x": {"points": {"1d": values}}, "added": {"empty": [], "value": None}})
+                last = snapshot.write(d, new)
+                self.assertEqual(snapshot._file(d, last.name)["base"], base.stem)
+                middle.write_text("damaged", encoding="utf-8")
+                self.assertEqual(snapshot.read(d, last.name), new)
+                self.assertEqual(snapshot.read(d, base.name), snap)
+            self.assertTrue(before.exists())
+
     def test_incomplete_latest_does_not_stop_the_next_update(self):
         with tempfile.TemporaryDirectory() as d:
             snap = {"format": 1, "time": "2026-12-28T06:00:00Z", "series": {"test": {}}, "axes": periods.axes(TODAY)}

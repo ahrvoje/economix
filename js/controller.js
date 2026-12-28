@@ -13,14 +13,41 @@ economix.controller = (() => {
   /* format number -> function that gives the present form. Old files are never rewritten; a new format adds a reader here. */
   const READ = { 1: s => ({ sources: {}, events: [], forecasts: {}, ...s }) };
   const views = new Map();
+  const packed = new Map(), loading = new Map();
+  let full;
   let names = [];
 
   economix.index = list => { names = [...list]; };
   economix.snapshot = s => {
+    if (s.gzip) {
+      packed.set(s.time.replaceAll(':', ''), s);
+      return;
+    }
+    full = s;
+    register(s);
+  };
+  function register(s) {
     const read = READ[s.format];
     if (!read) throw new Error(`unknown snapshot format ${s.format}`);
     views.set(s.time.replaceAll(':', ''), new View(read(s)));
-  };
+  }
+
+  // See collector/snapshot.py. Copy changed branches only. Never edit the quarterly base.
+  function apply(old, patch) {
+    if (!Array.isArray(patch)) {
+      const out = { ...old };
+      for (const [k, change] of Object.entries(patch)) {
+        if (Array.isArray(change) && !change.length) delete out[k];
+        else out[k] = apply(old[k], change);
+      }
+      return out;
+    }
+    if (patch.length === 1) return patch[0];
+    const [length, offset] = patch;
+    const out = Array.from({ length }, (_, i) => old[i + offset] ?? null);
+    for (let i = 2; i < patch.length; i += 2) out[patch[i]] = patch[i + 1];
+    return out;
+  }
 
   /* Load a script again and again: it works on a page opened from disk, where fetch does not. */
   function script(src) {
@@ -36,10 +63,34 @@ economix.controller = (() => {
   const checkIndex = () => script('data/index.js?' + Date.now()).then(() => names);
   const EMPTY = { time: new Date().toISOString(), sources: {}, axes: {}, series: {}, forecasts: {}, events: [] };
   /* The view of a snapshot. Without a name (no data yet) the view is empty, and all cards show "no data". */
+  async function load(name) {
+    await script(`data/snapshots/${name}.js`);
+    const record = packed.get(name);
+    if (record) {
+      packed.delete(name);
+      const bytes = Uint8Array.from(atob(record.gzip), c => c.charCodeAt(0));
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      let data = await new Response(stream).json();
+      if (record.base) {
+        if (!/^\d{4}-\d\d-\d\dT\d{6}Z$/.test(record.base) || record.base >= name) throw new Error('invalid base');
+        const base = full?.time.replaceAll(':', '') === record.base ? full : await raw(record.base);
+        if (!base) throw new Error('missing full snapshot ' + record.base);
+        data = apply(base, data);
+      }
+      if (data.time !== record.time) throw new Error('wrong snapshot time ' + name);
+      register(data);
+      if (!record.base) full = data;
+    }
+    if (!views.has(name)) throw new Error('incomplete snapshot ' + name);
+    return full?.time.replaceAll(':', '') === name ? full : null;
+  }
+  function raw(name) {
+    if (!loading.has(name)) loading.set(name, load(name).finally(() => loading.delete(name)));
+    return loading.get(name);
+  }
   async function open(name) {
     if (!name) return new View(EMPTY);
-    if (!views.has(name)) await script(`data/snapshots/${name}.js`);
-    if (!views.has(name)) throw new Error('incomplete snapshot ' + name);
+    if (!views.has(name)) await raw(name);
     return views.get(name);
   }
   const keep = used => { for (const name of views.keys()) if (!used.has(name)) views.delete(name); };
