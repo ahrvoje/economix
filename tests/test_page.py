@@ -1,0 +1,663 @@
+"""The checklist of AGENTS.md, section 9, in real browsers, with the page opened from disk.
+
+  py -m tests.run page                              all, in parallel
+  py -m unittest tests.test_page.Page.test_zoom     one
+
+The tests use a copy of the page and of the latest snapshot in a temporary folder. Changed values exist only there.
+Needs: py -m pip install playwright, and an installed Chrome and Edge.
+"""
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+from collector import snapshot
+from collector.catalogue import load
+
+ROOT = Path(__file__).parent.parent
+DATA = Path(os.environ.get("ECONOMIX_DATA", ROOT / "data"))
+SCREENS = {"desktop": (1920, 1200), "tablet": (1180, 820), "tablet upright": (820, 1180), "phone": (390, 844)}
+CARDS = """() => [...document.querySelectorAll('section')].map(e => { const r = e.getBoundingClientRect(); return { id: e.dataset.id, hidden: e.hidden, x: r.x, y: r.y, w: r.width, h: r.height, past: e.classList.contains('past') }; })"""
+STATE = "() => ({ context: economix.wall.state.context.key, zoomed: economix.wall.state.zoomed })"
+LATEST = "economix.controller.open(economix.controller.names().at(-1))"
+
+
+def stamp(name):
+    return re.sub(r"T(\d\d)(\d\d)(\d\d)Z", r"T\1:\2:\3Z", name)
+
+
+class Page(unittest.TestCase):
+    channel = "chrome"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dog = threading.Timer(300, lambda: (print("TIME LIMIT", flush=True), os._exit(2)))
+        cls.dog.daemon = True
+        cls.dog.start()
+        cls.play = sync_playwright().start()
+        cls.browser = cls.play.chromium.launch(channel=cls.channel)
+        cls.snap = snapshot.read(DATA, snapshot.names(DATA)[-1])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.play.stop()
+        cls.dog.cancel()
+
+    def setUp(self):
+        """Three updates: 20 December; 28 December at 06:00; 28 December at 07:00. They differ in one series."""
+        self.dir = Path(tempfile.mkdtemp(prefix="economix-test-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        for x in ("js", "css"):
+            shutil.copytree(ROOT / x, self.dir / x)
+        shutil.copy(ROOT / "index.html", self.dir)
+        with open(self.dir / "js/cards.js", "a", encoding="utf-8") as f:
+            f.write("economix.cards.push({ id: 'test_unknown', group: 'risk', domain: 'risk', size: 9, form: 'line', title: 'TEST unknown', short: 'TEST', lines: [['x', 'no.such.series']] });\n"
+                    "economix.cards.push({ id: 'test_known', group: 'risk', domain: 'risk', size: 9, form: 'line', title: 'TEST known', short: 'TEST', lines: [['x', 'test.value']] });\n")
+        self.times = ["2026-12-20T060000Z", "2026-12-28T060000Z", "2026-12-28T070000Z"]
+        for i, t in enumerate(self.times):
+            self.write(t, 101 + i)
+        self.log = []
+
+    def write(self, name, value):
+        snap = json.loads(json.dumps(self.snap))
+        snap["time"] = stamp(name)
+        snap["series"]["test.value"] = {"name": "SYNTHETIC TEST", "unit": "points", "freq": "1d", "agg": "last", "topic": "Risks", "geo": "US", "source": "test", "page": "", "retrieved": stamp(name),
+                                        "status": "ok", "last": [snap["axes"]["1d"][-1], value], "points": {k: [100, 100.5, value] for k in snap["axes"]}}
+        snapshot.write(self.dir / "data", snap)
+
+    def open(self, screen="desktop", clock=False, ready=True):
+        w, h = SCREENS[screen]
+        c = self.browser.new_context(viewport={"width": w, "height": h}, has_touch=screen != "desktop")
+        self.addCleanup(c.close)
+        p = c.new_page()
+        p.on("console", lambda m: self.log.append(m.text) if m.type in ("error", "warning") else None)
+        p.on("pageerror", lambda e: self.log.append(str(e)))
+        if clock:
+            p.clock.install()
+        p.goto((self.dir / "index.html").as_uri())
+        if ready:
+            p.wait_for_function("document.querySelectorAll('section svg').length > 5", timeout=15000)
+        return p
+
+    def tearDown(self):
+        self.assertEqual(self.log, [], "the console must stay empty")
+
+    def value(self, p, card="test_known"):
+        return p.evaluate("id => document.querySelector(`section[data-id=${id}] [data-k]`)?.dataset.v ?? document.querySelector(`section[data-id=${id}] [data-k]`)?.textContent", card)
+
+    # ---------- the checklist ----------
+
+    def test_contexts(self):
+        p = self.open()
+        want = None
+        places = []
+        for key in "1234":
+            p.keyboard.press(key)
+            cards = p.evaluate(CARDS)
+            ids = sorted(c["id"] for c in cards)
+            want = want or ids
+            self.assertEqual(ids, want, key)
+            self.assertFalse([c["id"] for c in cards if c["hidden"] or c["w"] < 1 or c["h"] < 1], f"context {key}: invisible cards")
+            places.append([(c["id"], c["x"], c["y"]) for c in cards])
+        self.assertEqual(len(want), len(set(want)), "card IDs are unique")
+        self.assertEqual(len({str(x) for x in places}), 4, "each context has its own layout")
+        for key in "567890":
+            p.keyboard.press(key)
+            self.assertEqual(p.evaluate(STATE)["context"], "4", "a placeholder does nothing")
+        p.keyboard.press("1")
+        self.assertEqual([(c["id"], c["x"], c["y"]) for c in p.evaluate(CARDS)], places[0], "the same context gives the same layout")
+
+    def test_shortcuts(self):
+        """A key and a click give the same result, and the bar shows all shortcuts."""
+        p = self.open()
+        keys = p.evaluate("economix.bar.SHORTCUTS.map(s => s.key)")
+        self.assertEqual("".join(keys), "1234567890Esc")
+        self.assertEqual(p.evaluate("[...document.querySelectorAll('#bar kbd')].filter(e => e.offsetWidth).map(e => e.textContent)"), keys)
+        for i, key in enumerate(keys):
+            p.keyboard.press("1")
+            p.keyboard.press("Escape" if key == "Esc" else key)
+            a = p.evaluate(STATE)
+            p.keyboard.press("1")
+            p.locator("#bar nav button").nth(i).click(force=True)
+            self.assertEqual(p.evaluate(STATE), a, key)
+        self.assertIn("Copyright Hrvoje Abraham, ahrvoje@gmail.com", p.inner_text("#bar"))
+        p.keyboard.press("1"), p.focus("#bar input"), p.keyboard.press("2")
+        self.assertEqual(p.evaluate(STATE)["context"], "1", "no shortcut while the reader types")
+
+    def test_date_controls_fit(self):
+        """A long card title must leave the time, date and reset buttons visible."""
+        p = self.open()
+        longest = p.evaluate("economix.cards.reduce((a,b) => a.title.length > b.title.length ? a : b).id")
+        p.locator(f"section[data-id='{longest}']").click(force=True)
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_selector("#bar .back:visible")
+        for w in (320, 390, 768, 820, 1001, 1251, 1366):
+            p.set_viewport_size({"width": w, "height": 820})
+            margin = p.evaluate("""() => { const b = document.querySelector('#bar');
+              return [b.scrollWidth - b.clientWidth, b.scrollHeight - b.clientHeight]; }""")
+            with self.subTest(width=w):
+                self.assertLessEqual(max(margin), 1)
+
+    def test_natural_scale(self):
+        """Each plot has the natural interval of its data: the longest one of its lines. Quarterly data beside shorter intervals is monthly."""
+        p = self.open()
+        plots = p.evaluate("() => " + LATEST + """.then(v => economix.cards.filter(c => c.form === 'line').map(c => { const L = v.group(c.lines, c).filter(l => !l.missing); return { id: c.id, natural: c.natural, freq: L.map(l => l.freq), scale: L.map(l => l.scale), fixed: L.some(l => l.spec.includes('~')) }; }))""")
+        order = ["1d", "1w", "1m", "1q", "1y"]
+        seen = set()
+        for x in plots:
+            if not x["freq"] or x["fixed"]:
+                continue
+            long = max(x["freq"], key=order.index)
+            want = x["natural"] or ("1m" if long == "1q" and set(x["freq"]) != {"1q"} else long)
+            seen.add(want)
+            for f, s in zip(x["freq"], x["scale"]):
+                self.assertEqual(s, max(f, want, key=order.index), x["id"])
+        self.assertEqual(seen, set(order), "all kinds of data are on the wall")
+        for key in "1234":
+            p.keyboard.press(key)
+            text = p.evaluate("document.getElementById('stage').textContent")
+            self.assertNotRegex(text, "NaN|undefined|null|Infinity", key)
+
+    def test_plots_of_four(self):
+        """Up to four lines in one plot, always red, blue, yellow, magenta in this order."""
+        p = self.open()
+        self.assertEqual(p.evaluate("economix.cards.filter(c => c.form === 'line' && (c.lines.length > 4 || c.lines.length < 1) || c.form === 'curve' && c.curves.length > 4).map(c => c.id)"), [])
+        colours = p.evaluate("['--s1', '--s2', '--s3', '--s4'].map(k => getComputedStyle(document.documentElement).getPropertyValue(k).trim().toUpperCase())")
+        self.assertEqual(len(set(colours)), 4)
+        used = p.evaluate("() => " + LATEST + """.then(v => economix.cards.filter(c => c.form === 'line').map(c => { const el = document.querySelector(`section[data-id=${c.id}]`), L = v.group(c.lines, c);
+            return { id: c.id, big: el.offsetWidth > 160 && el.offsetHeight > 90, want: L.flatMap((l, i) => l.missing ? [] : ['s' + (i + 1)]), lines: [...el.querySelectorAll('g[class^=s]')].filter(g => g.querySelector('.line')).map(g => g.getAttribute('class')).sort() }; }))""")
+        for x in used:
+            if x["big"]:
+                self.assertLessEqual(set(x["lines"]), set(x["want"]), x["id"])
+
+    def test_blocks(self):
+        """The plots of one subject in the trios and in the commodities are exactly above each other, and one row has one height."""
+        for screen in SCREENS:
+            p = self.open(screen)
+            for key in "1234":
+                p.keyboard.press(key)
+                rect = {c["id"]: c for c in p.evaluate(CARDS)}
+                groups = p.evaluate("""() => Object.entries(Object.groupBy(economix.cards, c => c.domain))
+                    .filter(([d]) => d in economix.domains).map(([d,c]) => [d,c.map(x=>x.id)])""")
+                frames = p.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.frame')].map(e=>{
+                    const r=e.getBoundingClientRect();return [e.dataset.domain,[r.left,r.top,r.right,r.bottom]]}))""")
+                for domain, members in groups:
+                    left, top, right, bottom = frames[domain]
+                    for cid in members:
+                        c = rect[cid]
+                        self.assertTrue(left <= c["x"] <= right - c["w"] and top <= c["y"] <= bottom - c["h"], (domain, cid))
+                curves, yields = p.evaluate("""() => ['curves','yields'].map(k => economix.cards.filter(c => c.row === k).map(c=>c.id))""")
+                for row in (curves, yields):
+                    self.assertTrue(row)
+                    self.assertEqual(len({(rect[k]["y"], rect[k]["h"]) for k in row}), 1)
+                self.assertEqual(rect[curves[0]]["y"] + rect[curves[0]]["h"], rect[yields[0]]["y"])
+                self.assertEqual([rect[k]["x"] for k in curves], [rect[k]["x"] for k in yields])
+                for group, across, ids in p.evaluate("Object.entries(Object.groupBy(economix.cards.filter(c => c.across), c => c.group)).map(([g, l]) => [g, l[0].across, l.map(c => c.id)])"):
+                    with self.subTest(screen=screen, context=key, group=group):
+                        self.assertEqual(len(ids) % across, 0, "full rows")
+                        for i in range(0, len(ids), across):
+                            row = [rect[k] for k in ids[i:i + across]]
+                            self.assertEqual(len({(c["y"], c["h"]) for c in row}), 1, ids[i])
+                            self.assertEqual([c["x"] for c in row], sorted(c["x"] for c in row))
+                        columns = len({rect[k]["x"] for k in ids})
+                        self.assertEqual(columns % across, 0)
+                        self.assertLessEqual(columns, len(ids))
+            p.context.close()
+
+    def test_fill(self):
+        """Cards fill the area without gaps and overlaps, and no text leaves its card."""
+        for screen in SCREENS:
+            p = self.open(screen)
+            W, H, top = p.evaluate("[wall.clientWidth, wall.clientHeight, wall.getBoundingClientRect().top]")
+            self.assertEqual(p.inner_text("h1"), "Economics")
+            self.assertIn("2%", p.evaluate("decodeURIComponent(document.querySelector('link[rel=icon]').href)"))
+            self.assertTrue(p.evaluate("""() => titlebar.scrollWidth <= titlebar.clientWidth && titlebar.offsetHeight === wall.offsetTop &&
+                [...document.querySelectorAll('.frame')].every(e => {
+                    const key = document.querySelector('#legend [data-domain='+e.dataset.domain+']');
+                    const mark = getComputedStyle(key, '::before');
+                    return getComputedStyle(e).borderTopColor === (mark.display === 'none' ? getComputedStyle(key).borderBottomColor : mark.borderTopColor);
+                })"""))
+            self.assertLessEqual(p.evaluate("document.scrollingElement.scrollHeight - innerHeight"), 0)
+            for key in "1234":
+                p.keyboard.press(key)
+                cards = p.evaluate(CARDS)
+                with self.subTest(screen=screen, context=key):
+                    self.assertAlmostEqual(sum(c["w"] * c["h"] for c in cards), W * H, delta=1)
+                    for i, c in enumerate(cards):
+                        self.assertTrue(c["x"] >= 0 and c["y"] >= top and c["x"] + c["w"] <= W and c["y"] + c["h"] <= top + H, c)
+                        for b in cards[:i]:
+                            self.assertTrue(c["x"] + c["w"] <= b["x"] or b["x"] + b["w"] <= c["x"] or
+                                            c["y"] + c["h"] <= b["y"] or b["y"] + b["h"] <= c["y"], (c, b))
+                    out = p.evaluate("""() => [...document.querySelectorAll('section')].flatMap(s => { const b = s.getBoundingClientRect(); return [...s.querySelectorAll('text')].filter(t => { const r = t.getBoundingClientRect(); return r.width && (r.left < b.left - 1.5 || r.right > b.right + 1.5 || r.top < b.top - 3 || r.bottom > b.bottom + 4); }).map(t => s.dataset.id + ': ' + t.textContent); })""")
+                    self.assertEqual(out, [], "text outside of its card")
+            p.context.close()
+
+    def test_text_overlap(self):
+        """Two texts of a card do not cover each other."""
+        for screen, keys in (("desktop", "1234"), ("tablet", "12"), ("phone", "13")):
+            p = self.open(screen)
+            for key in keys:
+                p.keyboard.press(key)
+                bad = p.evaluate("""() => [...document.querySelectorAll('section')].flatMap(s => { const T = [...s.querySelectorAll('text')].map(t => { const r = t.getBoundingClientRect(), k = r.height * 0.22; return { t: t.textContent, l: r.left, r: r.right, a: r.top + k, b: r.bottom - k }; }).filter(t => t.t.trim()); const out = [];
+                    for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) { const w = Math.min(T[i].r, T[j].r) - Math.max(T[i].l, T[j].l), h = Math.min(T[i].b, T[j].b) - Math.max(T[i].a, T[j].a); if (w > 2 && h > 1.5) out.push(s.dataset.id + ': ' + T[i].t + ' / ' + T[j].t); } return out; })""")
+                with self.subTest(screen=screen, context=key):
+                    self.assertEqual(bad[:25], [], f"{len(bad)} overlaps")
+            p.context.close()
+
+    def test_traceable_plots_after_reload(self):
+        p = self.open()
+        p.reload()
+        p.wait_for_function("document.querySelectorAll('section svg').length >= economix.cards.length", timeout=15000)
+        x, y = p.evaluate("""() => {
+            const t = document.querySelector('section path.trend'), b = t.getBoundingClientRect();
+            return [b.x + b.width / 2, b.y + b.height / 2];
+        }""")
+        p.mouse.move(x, y)
+        self.assertTrue(p.is_visible("#tip"))
+        self.assertRegex(p.inner_text("#tip"), r"(19|20)\d{2}")
+        self.assertEqual(p.evaluate("""() => {const e=document.getElementById('cross'),s=getComputedStyle(e);
+            return [e.hidden,s.borderLeftWidth,s.borderLeftStyle,s.borderLeftColor]}"""), [False, '1px', 'dashed', 'rgb(255, 255, 255)'])
+        result = p.evaluate("""() => {
+            const E = economix, bad = [], seen = new Set(), box = document.createElement('div');
+            box.style.cssText = 'visibility:hidden;position:fixed;inset:0';document.body.appendChild(box);
+            for (const c of E.cards.filter(c => !c.map && c.form !== 'news')) {
+                const out = E.forms[c.form](c, E.wall.view(c), 980, 710);
+                box.innerHTML = '<svg width="980" height="710">' + out.svg + '</svg>';
+                for (const t of box.querySelectorAll('path.line,path.hair,rect.bar')) {
+                    const r = t.getBBox(), v = t.ownerSVGElement.viewBox.baseVal;
+                    const y = v.width ? v.y + v.height / 2 : r.y + r.height / 2;
+                    const hit = out.hover(r.x + r.width / 2, y);
+                    if (!(hit?.h > 0) || !Number.isFinite(hit.x) || !hit.rows.some(a => a.value && a.value !== '–') ||
+                        !/(19|20)[0-9]{2}/.test([hit.title,...hit.rows.map(a=>a.label)].join(' '))) bad.push(c.id);
+                    seen.add(c.form);
+                }
+            }
+            box.remove();return [bad, [...seen].sort()];
+        }""")
+        self.assertEqual(result[0][:10], [])
+        self.assertEqual(result[1], ["calendar", "curve", "events", "line", "quotes", "range", "table"])
+
+    def test_register_and_windows(self):
+        p = self.open()
+        issues = p.evaluate("""() => {
+            const E = economix, bad = [];
+            for (const c of E.cards) {
+                const v = E.wall.view(c), a = E.forms.references(c,v);
+                if (!a.length || a.some(r=>!r.label || !(r.item || r.inputs?.length))) bad.push(c.id);
+                if (c.form === 'line' && (c.domain === 'commodities' || c.row === 'yields')) {
+                    const years = c.domain === 'commodities' ? 2 : 4;
+                    if (c.years !== years || v.group(c.lines,c).some(l => !l.missing &&
+                        (l.scale !== '1m' || l.p.length !== years * 12 + 1))) bad.push(c.id);
+                }
+                if (c.form === 'quotes') {
+                    const svg = E.forms.quotes(c, v, 695, 550).svg;
+                    if (!svg.includes('1 year + estimate') || !svg.includes('History up to 8y') ||
+                        (a.some(r=>r.estimates?.length) && !svg.includes('line guess'))) bad.push(c.id);
+                }
+                if (c.form === 'table' && c.domain === 'commodities') {
+                    for (const [w,h] of [[1050,695],[347,117],[318,103],[202,480],[389,544]]) {
+                        const svg = E.forms.table(c, v, w, h).svg;
+                        if ((svg.match(/class="line"/g)||[]).length < c.rows.length ||
+                            c.rows.some(([,id])=>!svg.includes('data-k="'+id+'"') || !svg.includes('data-k="'+id+'@move2y~1m"')))
+                            bad.push([c.id,w,h]);
+                    }
+                    for (const s of ['wheat','maize','rice','soybeans']) {
+                        if (!a.some(r=>r.spec==='cmd.'+s+'@move2y~1m' && r.value)) bad.push(s);
+                    }
+                }
+            }
+            return bad;
+        }""")
+        self.assertEqual(issues, [])
+        p.click("#sources")
+        self.assertEqual(p.locator("#sourcebook option").count(), len(p.evaluate(CARDS)))
+        p.select_option("#sourcebook select", "spread_euro")
+        labels = p.locator("#sourcebook tbody tr").first.inner_text()
+        self.assertIn("it.y10", labels)
+        self.assertIn("de.y10", labels)
+        self.assertEqual(p.locator("#sourcebook tbody tr").first.locator("a").count(), 2)
+
+    def test_static_when_zoomed_out(self):
+        p = self.open()
+        before = p.evaluate(CARDS)
+        p.mouse.move(900, 500), p.mouse.down(), p.mouse.move(500, 300, steps=4), p.mouse.up()
+        p.mouse.wheel(0, 400)
+        p.wait_for_timeout(200)
+        self.assertEqual(p.evaluate(CARDS), before)
+
+    def test_zoom(self):
+        """The point below the pointer stays in place. Esc restores the full wall."""
+        p = self.open()
+        before = p.evaluate(CARDS)
+        top = p.locator("#wall").bounding_box()["y"]
+        for x, y in ((300, 200), (1500, 900), (1919, top + 5)):
+            under = "([x, y]) => { const s = document.elementFromPoint(x, y).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (x - r.x) / r.width, (y - r.y) / r.height, r.width]; }"
+            a = p.evaluate(under, [x, y])
+            p.mouse.move(x, y)
+            for _ in range(5):
+                p.mouse.wheel(0, -120)
+            p.wait_for_timeout(250)
+            b = p.evaluate(under, [x, y])
+            self.assertEqual(a[0], b[0])
+            self.assertAlmostEqual(a[1], b[1], delta=0.012)
+            self.assertAlmostEqual(a[2], b[2], delta=0.02)
+            self.assertGreater(b[3], a[3] * 1.5)
+            p.mouse.down(), p.mouse.move(x - 150 if x > 200 else x + 150, y + 60, steps=5), p.mouse.up()
+            p.wait_for_timeout(200)
+            visible = [c for c in p.evaluate(CARDS) if not c["hidden"]]
+            self.assertLessEqual(min(c["x"] for c in visible), 0, "no empty border after a pan")
+            p.keyboard.press("Escape")
+            self.assertEqual([(c["id"], c["x"], c["y"], c["w"]) for c in p.evaluate(CARDS)], [(c["id"], c["x"], c["y"], c["w"]) for c in before])
+
+    def test_pinch(self):
+        """Two fingers zoom at the point between them, and one finger moves the zoomed wall."""
+        p = self.open("tablet")
+        cdp = p.context.new_cdp_session(p)
+
+        def touch(kind, *points):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
+        under = "() => { const s = document.elementFromPoint(400, 300).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (400 - r.x) / r.width, r.width]; }"
+        a = p.evaluate(under)
+        touch("touchStart", (380, 300), (420, 300))
+        for k in range(1, 8):
+            touch("touchMove", (380 - 5 * k, 300), (420 + 5 * k, 300))
+        touch("touchEnd")
+        p.wait_for_timeout(250)
+        b = p.evaluate(under)
+        self.assertEqual(a[0], b[0])
+        self.assertAlmostEqual(a[1], b[1], delta=0.02)
+        self.assertGreater(b[2], a[2] * 1.5)
+        x = p.evaluate("id => document.querySelector(`section[data-id=${id}]`).getBoundingClientRect().x", b[0])
+        touch("touchStart", (400, 300)), touch("touchMove", (440, 320)), touch("touchMove", (460, 330)), touch("touchEnd")
+        p.wait_for_timeout(250)
+        self.assertGreater(p.evaluate("id => document.querySelector(`section[data-id=${id}]`).getBoundingClientRect().x", b[0]), x + 20)
+
+    def test_unknown_series(self):
+        p = self.open()
+        self.assertIn("no data", p.evaluate("document.querySelector('section[data-id=test_unknown]').textContent"))
+        self.assertTrue(self.value(p).startswith("103"))
+
+    def test_past_wall(self):
+        p = self.open()
+        self.assertTrue(self.value(p).startswith("103"))
+        self.assertEqual(p.locator("#bar select option").count(), 2, "two updates on this day")
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_function("document.querySelectorAll('section.past').length > 5")
+        self.assertTrue(self.value(p).startswith("102"))
+        p.fill("#bar input[type=date]", "2026-12-24")
+        p.wait_for_timeout(400)
+        self.assertTrue(self.value(p).startswith("101"), "no update on 24 December: the last one before it")
+        self.assertEqual(p.inner_text("#bar select").strip(), "12-20 07:00", "the true date and time are on the screen, in Zagreb time")
+        p.locator("#bar input[type=date]").blur()
+        self.assertEqual(p.input_value("#bar input[type=date]"), "2026-12-20")
+        self.assertTrue(all(c["past"] for c in p.evaluate(CARDS)))
+        p.click("#bar .fresh")
+        p.wait_for_function("!document.querySelector('section.past')")
+        self.assertTrue(self.value(p).startswith("103"))
+
+    def test_unavailable_date(self):
+        (self.dir / "data/snapshots" / (self.times[1] + ".js")).write_text("", encoding="utf-8")
+        p = self.open()
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_function("document.querySelector('#bar .feeds').classList.contains('bad')", timeout=2500)
+        p.keyboard.press("2")
+        self.assertEqual(p.input_value("#bar select"), self.times[-1])
+        self.assertTrue(self.value(p).startswith("103"))
+        self.assertFalse(p.locator("section.past").count())
+
+    def test_damaged_latest_on_start(self):
+        broken = self.dir / "data/snapshots" / (self.times[-1] + ".js")
+        broken.write_text("", encoding="utf-8")
+        p = self.open(clock=True, ready=False)
+        p.wait_for_function("document.querySelector('#bar .feeds').classList.contains('bad')", timeout=7000)
+        self.assertEqual(p.input_value("#bar select"), self.times[1])
+        self.assertTrue(self.value(p).startswith("102"))
+        self.assertTrue(all(c["past"] for c in p.evaluate(CARDS)))
+        self.write("2026-12-28T080000Z", 104)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("!document.querySelector('section.past')", timeout=15000)
+        self.assertTrue(self.value(p).startswith("104"))
+
+    def test_change_date_while_loading(self):
+        p = self.open()
+        p.evaluate("""async ([a, b]) => {
+            const C = economix.controller, W = economix.wall, open = C.open;
+            let release;
+            C.open = name => name === a ? new Promise(ok => release = () => ok(open(a))) : open(name);
+            const first = W.date(a);
+            W.context(economix.contexts[1]);
+            await W.date(b);
+            release();
+            await first;
+            W.reset();
+        }""", self.times[:2])
+        self.assertEqual(p.input_value("#bar select"), self.times[1])
+        self.assertTrue(self.value(p).startswith("102"))
+
+    def test_updates_in_same_minute(self):
+        self.write("2026-12-28T070013Z", 104)
+        p = self.open()
+        self.assertEqual(p.locator("#bar select option").all_text_contents(), ["07:00", "08:00:00", "08:00:13"])
+
+    def test_past_card(self):
+        p = self.open()
+        c = next(c for c in p.evaluate(CARDS) if c["id"] == "test_known")
+        p.mouse.click(c["x"] + c["w"] / 2, c["y"] + c["h"] / 2)
+        self.assertIn("TEST known", p.inner_text("#bar .what"))
+        p.fill("#bar input[type=date]", "2026-12-20")
+        p.wait_for_function("document.querySelectorAll('section.past').length === 1")
+        self.assertTrue(self.value(p).startswith("101"))
+        p.click("#sources")
+        self.assertEqual(p.input_value("#sourcebook select"), "test_known")
+        self.assertIn("2026-12-20", p.inner_text("#source-date"))
+        self.assertIn("101", p.inner_text("#sourcebook tbody"))
+        p.keyboard.press("Escape")
+        self.assertFalse(p.is_visible("#sourcebook"))
+        self.assertIn("TEST known", p.inner_text("#bar .what"))
+        p.keyboard.press("Escape")
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_function("document.querySelectorAll('section.past').length > 5")
+        self.assertTrue(self.value(p).startswith("101"), "the card keeps its date when the wall date changes")
+        p.click("#bar .fresh")
+        p.wait_for_function("!document.querySelector('section.past')")
+        self.assertTrue(self.value(p).startswith("103"), "one action returns the wall and all cards")
+
+    def test_live_update(self):
+        """A new snapshot changes and blinks only the cards with new values. All settings stay."""
+        p = self.open(clock=True)
+        p.keyboard.press("2")
+        p.evaluate("""() => { window.touched = new Set(); window.flashed = new Set();
+            for (const s of document.querySelectorAll('section')) new MutationObserver(m => { for (const x of m) { if (x.target === s) touched.add(s.dataset.id); for (const n of x.addedNodes) if (n.classList?.contains('flash')) flashed.add(s.dataset.id); } }).observe(s, { childList: true, subtree: true }); }""")
+        self.write("2026-12-28T080000Z", 150)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("[...document.querySelectorAll('section[data-id=test_known] [data-k]')].some(e => (e.dataset.v ?? e.textContent).startsWith('150'))", timeout=15000)
+        self.assertEqual(p.evaluate("[...touched]"), ["test_known"])
+        self.assertEqual(p.evaluate("[...flashed]"), ["test_known"])
+        self.assertEqual(p.evaluate(STATE)["context"], "2")
+
+    def test_new_release_blinks_once(self):
+        self.snap["events"] = [{"id": "test_release", "time": "2026-12-20T06:00:00Z", "geo": "US", "name": "SYNTHETIC TEST",
+                                "unit": "%", "importance": 3, "previous": 1.4, "consensus": 1.5, "source": "test"}]
+        self.write("2026-12-28T071000Z", 103)
+        p = self.open(clock=True)
+        p.keyboard.press("3")
+        card = p.locator("section[data-id=calendar]")
+        self.assertIn("1.5%", card.text_content())
+        self.snap["events"][0]["actual"] = 1.7
+        self.write("2026-12-28T080000Z", 103)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("document.querySelector('section[data-id=calendar]').textContent.includes('1.7%')", timeout=10000)
+        self.assertEqual(card.locator(".flash + text").all_text_contents(), ["1.7%"])
+        self.write("2026-12-28T090000Z", 103)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("economix.wall.latest() === '2026-12-28T090000Z'", timeout=10000)
+        self.assertFalse(card.locator(".flash").count())
+
+    def test_update_while_in_the_past(self):
+        """The wall stays on its past date, and the status bar shows that a new update exists."""
+        p = self.open(clock=True)
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_function("document.querySelectorAll('section.past').length > 5")
+        self.write("2026-12-28T080000Z", 150)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("document.querySelector('#bar .fresh').classList.contains('new')", timeout=15000)
+        self.assertTrue(self.value(p).startswith("102"))
+
+    def test_update_with_a_pinned_card(self):
+        p = self.open(clock=True)
+        p.locator("section[data-id=test_known]").click()
+        p.select_option("#bar select", self.times[1])
+        p.wait_for_function("document.querySelectorAll('section.past').length === 1")
+        p.keyboard.press("Escape")
+        self.write("2026-12-28T080000Z", 150)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("economix.wall.latest() === '2026-12-28T080000Z'", timeout=15000)
+        self.assertEqual(p.locator("#bar .fresh.new").count(), 1)
+        self.assertTrue(self.value(p).startswith("102"))
+        p.click("#bar .fresh")
+        self.assertTrue(self.value(p).startswith("150"))
+        self.assertEqual(p.locator("#bar .fresh.new").count(), 0)
+
+    def test_blink_waits_for_the_reader(self):
+        p = self.open(clock=True)
+        p.evaluate("Object.defineProperty(document, 'hidden', { get: () => window.away, configurable: true }); window.away = true;")
+        self.write("2026-12-28T080000Z", 150)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("[...document.querySelectorAll('section[data-id=test_known] [data-k]')].some(e => (e.dataset.v ?? e.textContent).startsWith('150'))", timeout=15000)
+        self.assertEqual(p.locator(".flash").count(), 0)
+        p.evaluate("window.away = false; document.dispatchEvent(new Event('visibilitychange'));")
+        self.assertGreaterEqual(p.locator("section[data-id=test_known] .flash").count(), 1)
+
+    def test_small_cards_have_colour(self):
+        p = self.open("phone")
+        small = p.evaluate("[...document.querySelectorAll('section')].filter(e => e.offsetWidth < 55 || e.offsetHeight < 28).map(e => [e.dataset.id, e.querySelectorAll('[fill]').length])")
+        self.assertFalse([i for i, n in small if not n and i != "test_unknown"])
+
+    def test_no_data_at_all(self):
+        shutil.rmtree(self.dir / "data")
+        p = self.open(clock=True)
+        self.assertGreater(p.evaluate("document.getElementById('stage').textContent.split('no data').length"), 5)
+        self.log = [x for x in self.log if "ERR_FILE_NOT_FOUND" not in x]
+        self.write(self.times[-1], 103)
+        p.clock.fast_forward(61000)
+        p.wait_for_function("economix.wall.latest() === '2026-12-28T070000Z'", timeout=15000)
+        self.assertTrue(self.value(p).startswith("103"))
+        self.assertEqual(p.input_value("#bar select"), self.times[-1])
+        self.assertTrue(p.locator("#bar input[type=date]").is_enabled())
+
+
+class Edge(Page):
+    """The same checks in Edge."""
+    channel = "msedge"
+
+
+class Cards(unittest.TestCase):
+    """Cards, contexts and catalogue are separate lists. A wrong name in one of them must not stay unnoticed."""
+    @classmethod
+    def setUpClass(cls):
+        with sync_playwright() as play:
+            b = play.chromium.launch(channel="chrome")
+            p = b.new_page()
+            p.goto((ROOT / "index.html").as_uri())
+            cls.cards, cls.contexts = p.evaluate("[economix.cards, economix.contexts]")
+            cls.shapes = p.evaluate("Object.fromEntries(Object.entries(economix.shapes).map(([k, s]) => [k, { views: Object.keys(s.views), codes: Object.keys(s.paths) }]))")
+            b.close()
+        cls.series = set(load()[0])
+
+    def known(self, spec):
+        """All series of a text such as us.y10@spread:de.y10~1w exist."""
+        m = re.fullmatch(r"([^@~]+)(?:@(\w+)(?::([^~]+))?)?(?:~1[dwmqy])?", spec)
+        self.assertTrue(m, f"bad text {spec!r}")
+        return m[1] in self.series and (not m[3] or m[3] in self.series)
+
+    def test_series(self):
+        bad = []
+        for c in self.cards:
+            for label, *specs in c.get("lines", []):
+                if not any(self.known(s) for s in specs):
+                    bad.append(f"{c['id']}: {label} {specs}")
+            for v in c.get("curves", []):
+                bad += [f"{c['id']}: {s}" for _, s in v["points"] if not self.known(s)]
+            if "rows" in c:
+                have = {(r, k) for r, (_, key) in enumerate(c["rows"]) for k, (_, *specs) in enumerate(c["cols"]) if any(self.known(s.replace("{}", key)) for s in specs)}
+                bad += [f"{c['id']}: row {row}" for r, row in enumerate(c["rows"]) if not any(x[0] == r for x in have)]
+                bad += [f"{c['id']}: column {col}" for k, col in enumerate(c["cols"]) if not any(x[1] == k for x in have)]
+            if "map" in c:
+                self.assertIn(c["view"], self.shapes[c["map"]]["views"], c["id"])
+                n = sum(any(self.known(s.replace("{}", code.lower())) for s in c["of"]) for code in self.shapes[c["map"]]["codes"])
+                if n < 10:
+                    bad.append(f"{c['id']}: only {n} areas have data")
+        self.assertEqual(bad, [])
+
+    def test_registry(self):
+        ids = [c["id"] for c in self.cards]
+        self.assertEqual(len(ids), len(set(ids)))
+        for c in self.cards:
+            self.assertTrue(c["title"] and c["short"] and c["size"] > 0 and c["group"], c["id"])
+
+    def test_contexts(self):
+        ids, groups = {c["id"] for c in self.cards}, {c["group"] for c in self.cards}
+        self.assertEqual([c["key"] for c in self.contexts], list("1234567890"))
+        for c in self.contexts:
+            self.assertLessEqual(set(c.get("groups", {})), groups, c["key"])
+            self.assertLessEqual(set(c.get("cards", {})), ids, c["key"])
+            self.assertTrue(all(isinstance(w, (int, float)) and w > 0 for w in [*c.get("groups", {}).values(), *c.get("cards", {}).values()]), c["key"])
+
+
+class Files(unittest.TestCase):
+    """Contracts that a look into the files can prove."""
+    def test_colours_only_in_the_style(self):
+        for f in (ROOT / "js").glob("*.js"):
+            if f.name != "shapes.js":
+                self.assertEqual(re.findall(r"#[0-9a-fA-F]{6}\b|rgb\(|hsl\(", f.read_text("utf-8")), [], f.name)
+
+    def test_only_classic_scripts(self):
+        text = (ROOT / "index.html").read_text("utf-8")
+        self.assertNotIn("module", text)
+        self.assertNotRegex(text, r"https?://")
+        for f in (ROOT / "js").glob("*.js"):
+            code = f.read_text("utf-8").replace("http://www.w3.org/", "")
+            self.assertEqual(re.findall(r"\bfetch\(|XMLHttpRequest|^import |^export |https?://", code, re.M), [], f.name)
+            self.assertIn(f"js/{f.name}", text)
+
+    def test_only_the_controller_reads_data(self):
+        for f in (ROOT / "js").glob("*.js"):
+            if f.name != "controller.js":
+                found = re.findall(r"data/|snapshots/|economix\.snapshot|economix\.index", f.read_text("utf-8"))
+                self.assertEqual(found, [], f.name)
+
+    def test_oldest_snapshot_of_each_format(self):
+        """Old data works with the present page."""
+        oldest = {}
+        for n in snapshot.names(DATA):
+            oldest.setdefault(snapshot.read(DATA, n)["format"], n)
+        self.assertTrue(oldest)
+        with sync_playwright() as play:
+            b = play.chromium.launch(channel="chrome")
+            for n in oldest.values():
+                with tempfile.TemporaryDirectory() as d:
+                    for x in ("js", "css"):
+                        shutil.copytree(ROOT / x, Path(d) / x)
+                    shutil.copy(ROOT / "index.html", d)
+                    (Path(d) / "data/snapshots").mkdir(parents=True)
+                    shutil.copy(DATA / "snapshots" / n, Path(d) / "data/snapshots")
+                    snapshot.write_index(Path(d) / "data")
+                    p, log = b.new_page(), []
+                    p.on("pageerror", lambda e: log.append(str(e)))
+                    p.on("console", lambda m: log.append(m.text) if m.type == "error" else None)
+                    p.goto((Path(d) / "index.html").as_uri())
+                    p.wait_for_function("document.querySelectorAll('section [data-k]').length > 50", timeout=15000)
+                    self.assertEqual(log, [], n)
+                    p.close()
+            b.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
