@@ -118,9 +118,10 @@ class Page(unittest.TestCase):
         """A key and a click give the same result, and the bar shows all shortcuts."""
         p = self.open()
         keys = p.evaluate("economix.bar.SHORTCUTS.map(s => s.key)")
-        self.assertEqual("".join(keys), "1234567890Esc")
+        self.assertEqual("".join(keys[:11]), "1234567890Esc")
+        self.assertEqual(len(keys), len(set(keys)))
         self.assertEqual(p.evaluate("[...document.querySelectorAll('#bar kbd')].filter(e => e.offsetWidth).map(e => e.textContent)"), keys)
-        for i, key in enumerate(keys):
+        for i, key in enumerate(keys[:11]):
             p.keyboard.press("1")
             p.keyboard.press("Escape" if key == "Esc" else key)
             a = p.evaluate(STATE)
@@ -130,6 +131,77 @@ class Page(unittest.TestCase):
         self.assertIn("Copyright Hrvoje Abraham, ahrvoje@gmail.com", p.inner_text("#bar"))
         p.keyboard.press("1"), p.focus("#bar input"), p.keyboard.press("2")
         self.assertEqual(p.evaluate(STATE)["context"], "1", "no shortcut while the reader types")
+
+    def test_navigation_buttons(self):
+        p = self.open()
+        shortcuts = p.evaluate("economix.bar.SHORTCUTS.filter(s => !s.on).map(s => [s.key, (s.ctrl?'Control+':'') + s.code])")
+        for label, key in shortcuts:
+            def act(click):
+                p.evaluate("() => {search.blur(); economix.wall.reset()}")
+                p.keyboard.press("PageUp")
+                p.keyboard.press("PageUp")
+                if click:
+                    p.locator("#bar nav").get_by_text(label, exact=True).click(timeout=3000)
+                else:
+                    p.keyboard.press(key)
+                p.wait_for_function("!stage.style.transform")
+                return p.evaluate("""() => {
+                    const r = document.querySelector('.frame').getBoundingClientRect();
+                    return [r.x, r.y, r.width, document.activeElement === search];
+                }""")
+            self.assertEqual(act(False), act(True), key)
+            p.keyboard.press("Escape")
+
+    def test_search_and_navigation(self):
+        p = self.open()
+        p.keyboard.press("Control+f")
+        search = p.locator("#search")
+        self.assertTrue(search.evaluate("e => document.activeElement === e"))
+        search.fill("infaltion")
+        titles = p.locator("#results [role=option]").all_text_contents()
+        for title in p.evaluate("economix.cards.map(c => c.title).filter(t => /inflation/i.test(t))"):
+            self.assertIn(title, titles)
+        search.fill("commodty prices")
+        p.keyboard.press("PageUp")
+        self.assertFalse(p.evaluate(STATE)["zoomed"])
+        p.keyboard.press("Enter")
+        p.wait_for_function("document.querySelector('section.chosen') && !stage.style.transform")
+        self.assertEqual(p.locator("section.chosen").get_attribute("data-id"), "cmd_perf")
+        self.assertTrue(p.evaluate(STATE)["zoomed"])
+        p.keyboard.press("Control+f")
+        search.fill("2")
+        p.keyboard.press("Escape")
+        self.assertEqual(search.input_value(), "")
+        self.assertTrue(p.is_hidden("#results"))
+        self.assertEqual(p.evaluate(STATE), {"context": "1", "zoomed": True})
+        p.keyboard.press("Escape")
+        self.assertFalse(p.evaluate(STATE)["zoomed"])
+        p.keyboard.press("Control+f")
+        search.fill("futures")
+        matches = p.locator("#results [role=option]")
+        self.assertGreater(matches.count(), 1)
+        p.keyboard.press("ArrowDown")
+        self.assertEqual(matches.nth(1).get_attribute("aria-selected"), "true")
+        matches.first.click()
+        self.assertIn("futures", p.evaluate("economix.wall.state.selected.card.title"))
+        p.keyboard.press("Escape")
+
+        def left():
+            return p.evaluate("document.querySelector('.frame').getBoundingClientRect().left")
+
+        p.keyboard.press("PageUp")
+        p.keyboard.press("PageUp")
+        self.assertTrue(p.evaluate(STATE)["zoomed"])
+        x = left()
+        direction = "Right" if x > -960 else "Left"
+        p.keyboard.press("Arrow" + direction)
+        y = left()
+        p.keyboard.press("Control+Arrow" + direction)
+        self.assertAlmostEqual(y - x, -288 if direction == "Right" else 288, delta=2)
+        self.assertGreater(abs(left() - y), abs(x - y))
+        p.keyboard.press("PageDown")
+        p.keyboard.press("PageDown")
+        self.assertFalse(p.evaluate(STATE)["zoomed"])
 
     def test_date_controls_fit(self):
         """A long card title must leave the time, date and reset buttons visible."""
@@ -324,6 +396,30 @@ class Page(unittest.TestCase):
         self.assertIn("de.y10", labels)
         self.assertEqual(p.locator("#sourcebook tbody tr").first.locator("a").count(), 2)
 
+    def test_market_curves(self):
+        p = self.open()
+        checks = p.evaluate("""() => {
+          const E = economix;
+          return E.cards.filter(c => c.contract || c.implied || c.title.includes('instantaneous forward')).map(c => {
+            const v = E.wall.view(c), refs = E.forms.references(c, v), out = E.forms[c.form](c, v, 990, 550);
+            const hit = out.hover(300, 225), current = refs.filter(r => r.value && r.label.startsWith('now'));
+            return [c.domain, c.contract, c.implied, current.map(r=>r.label), hit?.title, out.svg.includes('bp'),
+                    (out.svg.match(/class="line guess"/g)||[]).length, refs.every(r => r.inputs[0].page)];
+          });
+        }""")
+        self.assertEqual({row[0] for row in checks}, {"commodities", "rates", "risk"})
+        for domain, prefix, implied, labels, title, bp, dashed, linked in checks:
+            self.assertTrue(linked, title)
+            if prefix:
+                self.assertIn(prefix, title)
+                self.assertFalse(bp, title)
+                self.assertEqual(labels, [f"now · {prefix}{n}" for n in range(1, 13 if domain == "commodities" else 9)])
+            elif implied:
+                self.assertEqual(dashed, 4)
+            else:
+                self.assertIn("now · 20y", labels)
+                self.assertTrue(bp)
+
     def test_static_when_zoomed_out(self):
         p = self.open()
         before = p.evaluate(CARDS)
@@ -333,11 +429,11 @@ class Page(unittest.TestCase):
         self.assertEqual(p.evaluate(CARDS), before)
 
     def test_zoom(self):
-        """The point below the pointer stays in place. Esc restores the full wall."""
+        """Where the area fits without a correction, keep the point fixed. Esc restores the full wall."""
         p = self.open()
         before = p.evaluate(CARDS)
         top = p.locator("#wall").bounding_box()["y"]
-        for x, y in ((300, 200), (1500, 900), (1919, top + 5)):
+        for x, y in ((1500, 680), (1919, top + 1)):
             under = "([x, y]) => { const s = document.elementFromPoint(x, y).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (x - r.x) / r.width, (y - r.y) / r.height, r.width]; }"
             a = p.evaluate(under, [x, y])
             p.mouse.move(x, y)
@@ -363,21 +459,79 @@ class Page(unittest.TestCase):
 
         def touch(kind, *points):
             cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
-        under = "() => { const s = document.elementFromPoint(400, 300).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (400 - r.x) / r.width, r.width]; }"
+        under = "() => { const s = document.elementFromPoint(850, 450).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (850 - r.x) / r.width, r.width]; }"
         a = p.evaluate(under)
-        touch("touchStart", (380, 300), (420, 300))
-        for k in range(1, 8):
-            touch("touchMove", (380 - 5 * k, 300), (420 + 5 * k, 300))
-        touch("touchEnd")
+        touch("touchStart", (830, 450), (870, 450))
+        for k in range(1, 5):
+            touch("touchMove", (830 - 5 * k, 450), (870 + 5 * k, 450))
         p.wait_for_timeout(250)
         b = p.evaluate(under)
         self.assertEqual(a[0], b[0])
         self.assertAlmostEqual(a[1], b[1], delta=0.02)
         self.assertGreater(b[2], a[2] * 1.5)
         x = p.evaluate("id => document.querySelector(`section[data-id=${id}]`).getBoundingClientRect().x", b[0])
+        touch("touchMove", (840, 470), (920, 470))
+        touch("touchEnd")
+        p.wait_for_timeout(200)
+        card = p.locator(f"section[data-id={b[0]}]")
+        self.assertAlmostEqual(card.bounding_box()["width"], b[2], delta=1)
+        self.assertAlmostEqual(card.bounding_box()["x"], x + 30, delta=2)
         touch("touchStart", (400, 300)), touch("touchMove", (440, 320)), touch("touchMove", (460, 330)), touch("touchEnd")
         p.wait_for_timeout(250)
-        self.assertGreater(p.evaluate("id => document.querySelector(`section[data-id=${id}]`).getBoundingClientRect().x", b[0]), x + 20)
+        self.assertAlmostEqual(card.bounding_box()["x"], x + 90, delta=2)
+        self.assertAlmostEqual(card.bounding_box()["width"], b[2], delta=1)
+
+    def test_live_touches(self):
+        """A simultaneous pan and pinch, then a missed release, cancellation and a new drag."""
+        p = self.open("phone")
+        def touch(kind, *points):
+            return p.evaluate("""([type,points]) => {
+                const touches = points.map(([identifier,clientX,clientY]) => new Touch({identifier,clientX,clientY,target:wall}));
+                wall.dispatchEvent(new TouchEvent(type,{touches,bubbles:true}));
+                const r = document.querySelector('.frame').getBoundingClientRect();
+                return [r.x, r.y, r.width];
+            }""", [kind, points])
+        a = touch("touchstart", (4, 150, 360), (6, 250, 360))
+        b = touch("touchmove", (4, 100, 360), (6, 300, 360))
+        self.assertAlmostEqual(b[2], 2 * a[2], delta=2)
+        c = touch("touchmove", (6, 320, 390), (4, 120, 390))
+        self.assertAlmostEqual(c[0] - b[0], 20, delta=1)
+        self.assertAlmostEqual(c[1] - b[1], 30, delta=1)
+        touch("touchmove", (4, 150, 390))
+        d = touch("touchmove", (4, 180, 400))
+        self.assertAlmostEqual(d[2], c[2], delta=1)
+        self.assertAlmostEqual(d[0] - c[0], 30, delta=1)
+        touch("touchcancel")
+        touch("touchstart", (8, 80, 320))
+        e = touch("touchmove", (8, 20, 320))
+        self.assertAlmostEqual(e[2], c[2], delta=1)
+        self.assertAlmostEqual(e[0] - d[0], -60, delta=1)
+
+    def test_zoom_bounds(self):
+        """A domain and then its block and card stay inside the wall on each axis that fits."""
+        p = self.open()
+        target = p.evaluate("""() => {
+          const c = economix.cards.find(c => c.group === 'trio'), s = document.querySelector('[data-id='+c.id+']');
+          const b = s.getBoundingClientRect();
+          return [c.id, b.right - 2, b.bottom - 2];
+        }""")
+        p.mouse.move(*target[1:])
+        for _ in range(10):
+            p.mouse.wheel(0, -180)
+            p.wait_for_timeout(160)
+            overflow = p.evaluate("""id => {
+              const b = wall.getBoundingClientRect(), r = document.querySelector('[data-id='+id+']');
+              const block = economix.cards.filter(c => c.group === 'trio').map(c=>document.querySelector('[data-id='+c.id+']'));
+              const row = block.slice(0, economix.cards.find(c=>c.id===id).across);
+              return [[document.querySelector('.frame[data-domain=inflation]')],block,row,[r]].some(group => {
+                if (group.some(s=>s.hidden)) return group.length === 1;
+                const rects = group.map(s=>s.getBoundingClientRect());
+                const l=Math.min(...rects.map(r=>r.left)), t=Math.min(...rects.map(r=>r.top));
+                const x=Math.max(...rects.map(r=>r.right)), y=Math.max(...rects.map(r=>r.bottom));
+                return x-l<=b.width && (l<b.left || x>b.right) || y-t<=b.height && (t<b.top || y>b.bottom);
+              });
+            }""", target[0])
+            self.assertFalse(overflow)
 
     def test_unknown_series(self):
         p = self.open()

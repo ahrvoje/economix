@@ -31,6 +31,11 @@ def _steo(id, name, unit, agg, geo, code, note="", adj=""):
     FORECASTS.append(F(f"{id}.steo", id, "level", "1m", "official", "EIA Short-Term Energy Outlook", f"steo:{code}/forecast"))
 
 
+for _id, _code, _name, _unit in (("wti", "WTIPUUS", "WTI crude oil", "USD per barrel"), ("henryhub", "NGHHUUS", "Henry Hub gas", "USD per million Btu")):
+    for _n in range(1, 13):
+        SERIES.append(S(f"en.{_id}.futures.m{_n}", f"{_name} futures, delivery month +{_n}", _unit, "1m", "last", E, "US", f"steo_futures:{_code}/{_n}",
+                        note="Mean settlement over five trading days. Delivery months count from the month of the last trading day in the mean."))
+
 # --- Oil: prices -----------------------------------------------------------------------------------------------------------------------
 _SPOT = "eia:PET_PRI_SPT_S1_D/"
 SERIES += [

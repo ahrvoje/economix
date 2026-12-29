@@ -3,6 +3,14 @@ Economy overview dashboard
 
 [![Economix macro view with inflation, yields, policy rates, commodities and global markets](docs/dashboard.png)](docs/dashboard.png)
 
+## Browse the wall
+
+Open `index.html` from disk. Press **Ctrl+F** to search chart titles, series labels and table entries. Use **↑** and **↓** to choose a result. Press **Enter** or tap the result to fit that card on screen. **Esc** clears a focused search. Outside search, **Esc** restores the whole wall.
+
+Use the wheel or pinch with two fingers to zoom. The wall keeps the area under the pointer in view while it fits, then its group and card. Move both fingers together to pan during a pinch. A single finger can drag the zoomed wall.
+
+**Page Up** and **Page Down** zoom in and out at the centre. The arrows pan by 15% of the view. Hold **Ctrl** to move by 75%.
+
 ## Sunday update
 
 Push the project, including `data/` and `.github/workflows/weekly.yml`, to the default branch of a private GitHub repository. Check the data use limits in [SOURCE.md](SOURCE.md) before uploading. The workflow does not publish a website.

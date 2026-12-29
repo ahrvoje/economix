@@ -45,6 +45,9 @@ add("MA", "policy", "Policy rate (key rate)", ("imf:IMF.STA,MFS_IR/MAR.DISR_RT_P
 for _g in "AM AO AZ BY CR DZ GE GH GT HN JO MD MN MU NP QA".split():
     add(_g, "policy", "Policy rate", f"imf:IMF.STA,MFS_IR/{GEO[_g].iso3}.{'DISR' if _g == 'DZ' else 'MFS166'}_RT_PT_A_PT.M", _BANK, "1m", note=_IMF)
 
+for _n in (1, 2, 3):
+    add("US", f"sofr.implied.q{_n}", f"Mean SOFR implied by futures options, quarterly window {_n}", f"atlantafed_mpt:Rate: mean/{_n}", "Money markets",
+        note="Atlanta Fed model. Each window runs between two consecutive quarterly futures dates.")
 for _what, _name, _key in (("hike", "Chance of a policy rate above the present range, next quarter", "Prob: hike/1"), ("cut", "Chance of a policy rate below the present range, next quarter", "Prob: cut/1"),
                            ("1y", "Policy rate that the market expects in about one year", "Rate: mean/4")):
     SERIES.append(S(f"exp.us.policy.{_what}", _name, "%", "1d", "last", _BANK, "US", f"atlantafed_mpt:{_key}", note="Options on SOFR futures (Atlanta Fed). A window is three months between two futures dates."))
@@ -136,7 +139,8 @@ for _n in ("3m", "6m", 1, 2, 3, 5, 7, 10, 15, 20, 30):
     bond("EA", _n, _refs, kind="Yield of AAA government bonds", note="Spot curve")
 for _n in (2, 5, 10, 30):
     bond("EA", _n, _YC.format("G_N_C", f"SR_{_n}Y"), kind="Yield of all government bonds", what="y{}.all", note="Spot curve")
-for _n in (1, 3, 10):
+for _n in (1, 2, 3, 5, 7, 10, 15, 20):
+    add("US", f"fwd.{_n}y", f"Instantaneous Treasury forward rate in {_n} year{'s' * (_n > 1)}", f"fedcurves:feds200628/SVENF{_n:02d}", _BOND, note=_STAFF)
     add("EA", f"fwd.{_n}y", f"Forward rate in {_n} year{'s' * (_n > 1)} (AAA government bonds)", _YC.format("G_N_A", f"IF_{_n}Y"), _BOND, note="Instantaneous forward rate")
 
 _BUND = {2: "A610.000000WT0202", 5: "A620.000000WT0505", 7: "A607.000000WT7070", 10: "A630.000000WT1010", 15: "A615.000000WT1515", 20: "A612.000000WT2020", 30: "A640.000000WT3030"}

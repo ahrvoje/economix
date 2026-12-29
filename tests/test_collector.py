@@ -431,6 +431,30 @@ class Limits(unittest.TestCase):
         self.assertIn("lastNObservations=1", dates)
 
 
+class Futures(unittest.TestCase):
+    def test_delivery_months(self):
+        from collector.sources.steo_futures import _curve
+        rows = [(None, "Month", "STEO", "Settle"),
+                (None, dt.datetime(2027, 1, 1), 85, 84.648),
+                (None, dt.datetime(2027, 2, 1), 86, "#N/A"),
+                (None, dt.datetime(2027, 3, 1), 85, 82.39),
+                (None, "Note: Futures curve is the average settlement price for five trading days ending December 3, 2026.")]
+        self.assertEqual(_curve(rows), {1: [(D(2026, 12, 3), 84.648)], 3: [(D(2026, 12, 3), 82.39)]})
+
+    def test_monthly_vx_contracts(self):
+        from collector.sources.cboe import _monthly
+        data = """Product,Symbol,Expiration Date,Price
+VX,VX52/Z6,2026-12-30,17.8561
+VX,VX/G7,2027-02-17,18.8672
+VXM,VXM/F7,2027-01-20,17.8561
+VX,VX/F7,2027-01-20,17.8561
+"""
+        self.assertEqual(_monthly(data, TODAY), [17.8561, 18.8672])
+        self.assertEqual(_monthly(data, D(2027, 1, 20)), [18.8672])
+        with self.assertRaises(ValueError):
+            _monthly(data.replace("2027-02-17", "2027-03-17"), TODAY)
+
+
 class Calendar(unittest.TestCase):
     def test_payrolls_and_producer_price_vintages(self):
         body = {"payroll-revisions.csv": "month,first_print,second_estimate,final_estimate,today\n2026-09,12,8,7,9\n2026-10,-3,,,-2\n",

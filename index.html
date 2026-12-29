@@ -8,7 +8,14 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<header id="titlebar"><h1>Economics</h1><div id="legend" aria-label="Area borders"></div><button id="sources" type="button" aria-haspopup="dialog">Sources</button></header>
+<header id="titlebar">
+  <h1>Economics</h1><div id="legend" aria-label="Area borders"></div>
+  <button id="sources" type="button" aria-haspopup="dialog">Sources</button>
+  <div id="finder">
+    <input id="search" type="search" role="combobox" aria-label="Search charts and tables" aria-controls="results" aria-expanded="false" aria-autocomplete="list" placeholder="Search" autocomplete="off" spellcheck="false">
+    <div id="results" role="listbox" aria-label="Matches" hidden></div>
+  </div>
+</header>
 <main id="wall"><div id="stage"></div><div id="cross" hidden></div><div id="tip" hidden></div></main>
 <footer id="bar"></footer>
 <dialog id="sourcebook" aria-label="Dashboard sources">

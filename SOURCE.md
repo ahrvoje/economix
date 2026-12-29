@@ -3,7 +3,7 @@
 This file is the only list of economix data sources. It is one of the most important parts of the project: the dashboard can only be as good as its sources.
 Keep it correct at all times. Read [AGENTS.md](AGENTS.md) first for the project itself.
 
-**Status, 2026-12-28**. Checked 229 adapters. 228 returned data in at least one check. See Notes for failures, usage limits and partial results.
+**Status, 2026-12-29**. Checked 231 adapters. 230 returned data in at least one check. See Notes for failures, usage limits and partial results.
 
 Text marked **[A]** is an assumption by an agent, as in AGENTS.md.
 
@@ -103,6 +103,7 @@ Map geometry is separate from the economic series. [tools/shapes.py](tools/shape
 | cbn | [Central Bank of Nigeria money market rates](https://www.cbn.gov.ng/rates/mnymktind.html) | own | Central banks | Africa | API | no | Monthly | 2006 | active | 2026-12-28 |
 | cbn_infl | [Central Bank of Nigeria inflation tables](https://www.cbn.gov.ng/rates/inflrates.html) | Nigeria National Bureau of Statistics | Inflation | Africa | API | no | Monthly | 2003 | active | 2026-12-28 |
 | cbo | [US Congressional Budget Office](https://github.com/US-CBO/cbo-data) | own | Economic activity, Forecasts, Public finance | North America | file | no | Quarterly, Annual | 1949 | active | 2026-12-28 |
+| cboe | [Cboe daily futures settlements](https://www.cboe.com/markets/us/futures/market-statistics/settlement/futures/daily) | own | Risks | North America | file | no | Trading days | 2026 | active | 2026-12-29 |
 | cbp | [US Customs and Border Protection](https://www.cbp.gov/document/stats/nationwide-encounters) | own | Geostrategy | North America | file | no | Monthly | 2019 | active | 2026-12-28 |
 | cbr | [Bank of Russia data service](https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx) | own | Central banks, Currencies, Money markets | Non-EU Europe | API | no | Daily, Weekly, Monthly | 1998 | active | 2026-12-28 |
 | cbr_infl | [Bank of Russia consumer prices](https://www.cbr.ru/eng/statistics/ddkp/aipd/) | Rosstat | Inflation | Non-EU Europe | file | no | Monthly | 2002 | active | 2026-12-28 |
@@ -269,6 +270,7 @@ Map geometry is separate from the economic series. [tools/shapes.py](tools/shape
 | statcan | [Statistics Canada](https://www.statcan.gc.ca/en/developers/wds) | Statistics Canada and reporting agencies | Credit, Economic activity, Inflation | North America | API | no | Monthly, Quarterly | 1918 | active | 2026-12-28 |
 | statsnzcal | [Stats NZ release calendar](https://www.stats.govt.nz/release-calendar/) | own | Economic activity, Inflation | Australia and Oceania | file | no | By release | Calendar | active | 2026-12-28 |
 | steo | [US Energy Information Administration Short-Term Energy Outlook](https://www.eia.gov/outlooks/steo/) | own | Energy, Forecasts | World | file | no | Monthly | 1990 | active | 2026-12-28 |
+| steo_futures | [EIA Short-Term Energy Outlook charts](https://www.eia.gov/outlooks/steo/data.php) | EIA, Bloomberg and LSEG | Energy | North America | file | no | Monthly | Current issue | active | 2026-12-29 |
 | tankanfx | [Bank of Japan Tankan exchange rate assumptions](https://www.boj.or.jp/en/statistics/tk/index.htm) | own | Currencies | Asia | API | no | Quarterly | 2020 | active | 2026-12-28 |
 | tic | [US Treasury International Capital](https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Documents/slt_table1.txt) | own | Bonds, Credit, Currencies, Equities | World | file | no | Monthly | 1978 | active | 2026-12-28 |
 | tpso | [Thailand Trade Policy and Strategy Office](https://index.tpso.go.th/) | own | Inflation | Asia | API | no | Monthly | 2016 | active | 2026-12-28 |
@@ -320,6 +322,14 @@ Add a source only after a real test.
 Never delete a row. Change its status and give the reason in the notes.
 
 ## Notes
+
+The update at 19:31:59 UTC on 29 December 2026 added 48 series and refreshed seven related series. It checked 55 series across five adapters. Other series retain their previous retrieval times. The source report keeps their earlier `asOf` times. Earlier snapshots have no observations for the new series.
+
+- **steo_futures**. Read the Settle column in the [chart workbook](https://www.eia.gov/outlooks/steo/xls/chart-gallery.xlsx). Check the series code and the note that gives the last of five trading days. M+1 to M+12 are delivery months after the observation month. For the five days ending 3 December 2026 the January 2027 means were 84.648 USD per barrel for [WTI](https://www.eia.gov/outlooks/steo/xls/Fig1.xlsx) and 3.514 USD per million Btu for [Henry Hub](https://www.eia.gov/outlooks/steo/xls/Fig22.xlsx). The neighbouring column gives the EIA forecast. The old daily contract files stop in April 2024. The site accepted the standard Python Requests identifier and returned HTTP 403 for the dashboard identifier.
+- **cboe**. Use the dated daily CSV. Sort standard VX contracts by expiry and omit expired, weekly and mini contracts. VX1 to VX8 indicate rank in expiry order. The [28 December 2026 file](https://www-api.cboe.com/us/futures/market_statistics/settlement/csv?dt=2026-12-28) matched the settlement page at 17.8561 for January and 18.8672 for February. Keep these observations private for personal non-commercial use. See the [Cboe terms](https://www.cboe.com/terms/). © Cboe Exchange, Inc. All rights reserved.
+- The two futures sources supply short histories. Later updates retain the earlier observations by period. The curves show comparisons only when those observations exist. Price differences use the chart unit.
+- **fedcurves** and **ecb**. Compare instantaneous forward rates at the same horizons from 1 to 20 years. The [US Treasury model](https://www.federalreserve.gov/data/yield-curve-tables/feds200628.csv) gave 5.5153% for SVENF10 on 18 December 2026. SVEN1F09 is a separate one-year forward rate. The [euro area AAA model](https://data.ecb.europa.eu/data/datasets/YC/YC.B.U2.EUR.4F.G_N_A.SV_C_YM.IF_10Y) gave 3.8513% for IF_10Y on 28 December.
+- **atlantafed_mpt**. The dashed SOFR lines show the first four quarterly means implied by options on futures. Read `Rate: mean` in order of window start and divide basis points by 100. On 28 December 2026 the first window started on 17 March 2027 and the mean was 4.6346%. These are model estimates, separate from settlement prices.
 
 Write one entry for each source that needs one: limits, terms, known errors, and the reason for `failed`, `rejected` or `retired`.
 

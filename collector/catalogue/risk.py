@@ -18,6 +18,9 @@ def _eurostat(geo):
 
 
 # ---------------------------------------------------------------- financial stress
+for _n in range(1, 9):
+    _add(f"risk.us.vix.futures.m{_n}", f"VIX futures settlement, monthly contract {_n}", "VIX points", "1d", "last", R, "US", f"cboe:{_n}",
+         note="Standard VX contracts in expiry order. Excludes weekly and mini contracts. © Cboe Exchange, Inc. All rights reserved.")
 _CISS = "composite indicator of systemic stress, 0 = none, 1 = extreme"
 for _g in "EA US GB CN DE FR IT ES".split():
     _add(f"risk.{_g.lower()}.ciss", "Systemic stress (CISS)", "index 0 to 1", "1d", "last", R, _g,

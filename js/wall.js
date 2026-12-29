@@ -14,7 +14,7 @@ economix.wall = (() => {
     const el = stage.appendChild(document.createElement('div'));
     el.className = 'frame';
     el.dataset.domain = id;
-    return { el, members };
+    return { el, first: members[0].card.id };
   });
   let W = 0, H = 0, rects = new Map(), now = { z: 1, x: 0, y: 0 }, drawn = { ...now }, latest, onChange = () => {};
   const loaded = new Map();                                             // snapshot name -> view
@@ -28,23 +28,21 @@ economix.wall = (() => {
     return economix.cards.map(c => ({ ...c, weight: (groups[c.group] ?? 1) * size(c) / sum[c.group] }));
   }
   function arrange() {
+    cancel();
     W = root.clientWidth; H = root.clientHeight;
     rects = economix.layout(weights(), W, H, W < PHONE ? 1.15 : 1.6);
-    for (const f of frames) {
-      const r = f.members.map(c => rects.get(c.card.id));
-      f.left = Math.min(...r.map(q => q.x)); f.right = Math.max(...r.map(q => q.x + q.w));
-      f.top = Math.min(...r.map(q => q.y)); f.bottom = Math.max(...r.map(q => q.y + q.h));
-    }
   }
   const nameOf = c => state.own.get(c.card.id) ?? state.date ?? latest;
 
   function draw(blink = false) {
+    clearTimeout(timer);
+    timer = null;
     if (!loaded.size) return;
     const { z, x, y } = drawn = { ...now };
     stage.style.transform = '';
     for (const f of frames) {
-      const l = Math.round(f.left * z + x), t = Math.round(f.top * z + y);
-      Object.assign(f.el.style, { left: l + 'px', top: t + 'px', width: Math.round(f.right * z + x) - l + 'px', height: Math.round(f.bottom * z + y) - t + 'px' });
+      const r = rects.get(f.first).parents[0], l = Math.round(r.x * z + x), t = Math.round(r.y * z + y);
+      Object.assign(f.el.style, { left: l + 'px', top: t + 'px', width: Math.round((r.x + r.w) * z + x) - l + 'px', height: Math.round((r.y + r.h) * z + y) - t + 'px' });
     }
     for (const c of cards) {
       const r = rects.get(c.card.id), l = Math.round(r.x * z + x), t = Math.round(r.y * z + y), w = Math.round((r.x + r.w) * z + x) - l, h = Math.round((r.y + r.h) * z + y) - t;
@@ -102,46 +100,134 @@ economix.wall = (() => {
     const k = z / drawn.z;
     stage.style.transform = `translate(${now.x - drawn.x * k}px,${now.y - drawn.y * k}px) scale(${k})`;
     hide();
-    clearTimeout(timer);
-    timer = setTimeout(draw, 90);
+    timer ??= setTimeout(draw, 90);
   }
-  /* The card at this point can grow until it fills the wall. A map can grow more, because it has its own small parts. */
-  function most(px, py) {
-    const u = (px - now.x) / now.z, v = (py - now.y) / now.z, c = cards.find(({ card }) => { const r = rects.get(card.id); return u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h; }), r = rects.get(c?.card.id);
-    return r ? Math.max(1, Math.min(W / r.w, H / r.h) * (c.card.form === 'map' ? 6 : 1)) : now.z;
+  const fit = r => Math.min(W / r.w, H / r.h);
+  function anchor(px, py) {
+    const u = (px - now.x) / now.z, v = (py - now.y) / now.z;
+    for (const { card } of cards) {
+      const r = rects.get(card.id);
+      if (r && u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h)
+        return { px, py, u, v, boxes: [...r.parents, r], max: Math.max(now.z, fit(r) * (card.form === 'map' ? 6 : 1)) };
+    }
   }
-  function zoom(px, py, factor) {                                       // the point below the pointer stays in place
-    const z = factor > 1 ? Math.max(now.z, Math.min(now.z * factor, most(px, py))) : Math.max(1, now.z * factor), k = z / now.z;
-    move(z, px - (px - now.x) * k, py - (py - now.y) * k);
+  /* Keep the largest area that fits on each axis. As it grows past the edge,
+     let its contents take over. A deliberate drag can still pan freely. */
+  function scale(a, target, dx = 0, dy = 0) {
+    if (!a) return;
+    const z = clamp(target, 1, a.max);
+    function keep(offset, length, pos, size) {
+      for (const r of a.boxes) {
+        const first = -r[pos] * z, last = length - (r[pos] + r[size]) * z;
+        if (first <= last) return clamp(offset, first, last);
+        offset = clamp(offset, last, first);
+      }
+      return offset;
+    }
+    move(z, keep(a.px - a.u * z, W, 'x', 'w') + dx, keep(a.py - a.v * z, H, 'y', 'h') + dy);
+  }
+  let focus, drag, pinch, contacts;
+  function cancel() {
+    focus = drag = pinch = null;
+    contacts?.abort();
+    contacts = null;
+  }
+  function zoom(factor, px = W / 2, py = H / 2) {
+    if (focus?.px !== px || focus.py !== py) focus = anchor(px, py);
+    if (factor < 1 || now.z < focus?.max) scale(focus, now.z * factor);
+    if (!state.zoomed) focus = null;
+  }
+  function pan(dx, dy) {
+    if (!state.zoomed) return;
+    focus = null;
+    move(now.z, now.x - dx * W, now.y - dy * H);
+  }
+  function locate(card) {
+    const r = rects.get(card.id);
+    if (!r) return;
+    cancel();
+    const z = fit(r);
+    move(z, W / 2 - (r.x + r.w / 2) * z, H / 2 - (r.y + r.h / 2) * z);
+    select(cards.find(c => c.card === card));
+    draw();
   }
   const at = e => { const b = root.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-  root.addEventListener('wheel', e => { e.preventDefault(); zoom(...at(e), Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016))); }, { passive: false });
+  root.addEventListener('wheel', e => {
+    e.preventDefault();
+    zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016)), ...at(e));
+  }, { passive: false });
 
-  const fingers = new Map();
-  const mid = a => a.length > 1 ? [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2] : a[0];
-  let start = null, moved = false;
+  function begin(p, tap) { drag = { ...now, p, tap }; }
+  function slide([x, y]) {
+    const dx = x - drag.p[0], dy = y - drag.p[1];
+    if (drag.tap && Math.hypot(dx, dy) < 5) return;
+    drag.tap = false;
+    if (drag.z > 1) move(drag.z, drag.x + dx, drag.y + dy);
+  }
+  function tap(e) {
+    const c = find(e.target);
+    select(c && c !== state.selected ? c : null);
+    hover(e, ...at(e));
+  }
   root.addEventListener('pointerdown', e => {
-    fingers.set(e.pointerId, at(e));
-    if (fingers.size === 1) moved = false;
-    start = { ...now, points: [...fingers.values()].map(p => [...p]), most: Math.max(now.z, most(...mid([...fingers.values()]))) };
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    cancel();
+    begin(at(e), true);
+    drag.id = e.pointerId;
+    drag.target = e.target;
+    root.setPointerCapture(e.pointerId);
   });
   root.addEventListener('pointermove', e => {
-    const p = at(e);
-    if (!fingers.has(e.pointerId)) return void hover(e, ...p);
-    fingers.set(e.pointerId, p);
-    const q = [...fingers.values()], s = start.points;
-    const [ax, ay] = mid(s), [bx, by] = mid(q), apart = a => Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]);
-    if (!moved && q.length === 1 && Math.hypot(bx - ax, by - ay) < 5) return;
-    if (!moved) { moved = true; root.setPointerCapture(e.pointerId); }
-    const z = q.length > 1 ? clamp(start.z * apart(q) / Math.max(1, apart(s)), 1, start.most) : start.z, k = z / start.z;
-    if (z > 1 || now.z > 1) move(z, bx - (ax - start.x) * k, by - (ay - start.y) * k);
+    if (e.pointerType === 'touch') return;
+    if (drag?.id === e.pointerId) slide(at(e));
+    else hover(e, ...at(e));
   });
-  for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, e => {
-    if (type === 'pointerup' && !moved && fingers.size === 1) { const c = find(e.target); select(c && c !== state.selected ? c : null); hover(e, ...at(e)); }
-    fingers.delete(e.pointerId);
-    start = { ...now, points: [...fingers.values()].map(p => [...p]), most: now.z };
+  root.addEventListener('pointerup', e => {
+    if (drag?.id !== e.pointerId) return;
+    if (drag.tap) tap({ target: drag.target, clientX: e.clientX, clientY: e.clientY });
+    drag = null;
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) root.addEventListener(type, e => {
+    if (drag?.id === e.pointerId) drag = null;
   });
   root.addEventListener('pointerleave', () => hide());
+
+  /* Only live contacts can change scale. A redraw can detach the original
+     SVG target, so listen on that target for the lifetime of the gesture. */
+  function touch(e) {
+    const t = [...e.touches].sort((a, b) => a.identifier - b.identifier);
+    if (!t.length || e.type === 'touchcancel' || t.length > 2) {
+      if (e.type === 'touchend' && drag?.tap) tap(e.changedTouches[0]);
+      return cancel();
+    }
+    const p = at(t[0]);
+    if (t.length === 1) {
+      if (e.type !== 'touchmove' || drag?.touch !== t[0].identifier) {
+        begin(p, e.type === 'touchstart');
+        drag.touch = t[0].identifier;
+        pinch = null;
+      } else slide(p);
+      return;
+    }
+    drag = null;
+    const q = at(t[1]), x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2, d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (e.type !== 'touchmove' || pinch?.a !== t[0].identifier || pinch.b !== t[1].identifier) {
+      pinch = { a: t[0].identifier, b: t[1].identifier, d: Math.max(d, 1), ...now, center: anchor(x, y) };
+    } else if (pinch.center) {
+      const dx = x - pinch.center.px, dy = y - pinch.center.py;
+      if (d === pinch.d) move(pinch.z, pinch.x + dx, pinch.y + dy);
+      else scale(pinch.center, pinch.z * d / pinch.d, dx, dy);
+    }
+  }
+  root.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) cancel();
+    contacts ??= new AbortController();
+    for (const type of ['touchmove', 'touchend', 'touchcancel'])
+      e.target.addEventListener(type, touch, { signal: contacts.signal, passive: true });
+    touch(e);
+  }, { passive: true });
+  window.addEventListener('blur', cancel);
+  document.addEventListener('visibilitychange', cancel);
 
   /* ---------- tooltip ---------- */
 
@@ -173,7 +259,7 @@ economix.wall = (() => {
     draw(blink);
   }
   function select(c) { state.selected = c; for (const o of cards) o.el.classList.toggle('chosen', o === c); onChange(); }
-  function reset() { move(1, 0, 0); clearTimeout(timer); select(null); draw(); }
+  function reset() { cancel(); move(1, 0, 0); select(null); draw(); }
   function context(c) { state.context = c; arrange(); draw(); }
   /* Date of the selected card, or of the wall. null: as the wall, or the latest update. */
   async function date(name) {
@@ -220,5 +306,5 @@ economix.wall = (() => {
   let resizing;
   new ResizeObserver(() => { clearTimeout(resizing); resizing = setTimeout(() => { if (!loaded.size || root.clientWidth === W && root.clientHeight === H) return; const { z, x, y } = now, k = [root.clientWidth / W, root.clientHeight / H]; arrange(); now = { z, x: x * k[0], y: y * k[1] }; draw(); }, 60); }).observe(root);
 
-  return { state, reset, context, date, newest, update, view: card => loaded.get(nameOf({ card })), dated: () => nameOf(state.selected ?? { card: {} }), latest: () => latest, sources: () => loaded.get(latest)?.sources() ?? [], onChange: f => { onChange = f; } };
+  return { state, reset, zoom, pan, locate, context, date, newest, update, view: card => loaded.get(nameOf({ card })), dated: () => nameOf(state.selected ?? { card: {} }), latest: () => latest, sources: () => loaded.get(latest)?.sources() ?? [], onChange: f => { onChange = f; } };
 })();

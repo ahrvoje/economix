@@ -195,7 +195,7 @@ economix.forms = (() => {
         const base = Y(clamp(0, lo, hi)), bw = Math.max(1, slot * 0.72);
         g += [...pts, ...est].map(([t, v, e]) => `<rect x="${f1(X(t) - bw / 2)}" y="${f1(Math.min(base, Y(v)))}" width="${f1(bw)}" height="${f1(Math.max(0.6, Math.abs(Y(v) - base)))}" class="bar${typeof e === 'object' ? ' guess' : ''}"/>`).join('');
       } else {
-        if (pts.length > 1) g += `<path class="line" d="M${xy.join(' ')}" stroke-width="${thick}"/>`;
+        if (pts.length > 1) g += `<path class="line${l.implied ? ' guess' : ''}" d="M${xy.join(' ')}" stroke-width="${thick}"/>`;
         if (est.length) g += `<path class="line guess" d="M${xy.at(-1)} ${est.map(([t, v]) => `${f1(X(t))},${f1(Y(v))}`).join(' ')}" stroke-width="${thick}"/>` + (axes && est.length < 7 ? est.map(([t, v]) => `<circle class="ring" cx="${f1(X(t))}" cy="${f1(Y(v))}" r="1.9"/>`).join('') : '');
         g += `<circle class="dot" cx="${f1(X(end[0]))}" cy="${f1(Y(end[1]))}" r="${f1(thick * 1.25)}"/>`;
       }
@@ -233,7 +233,7 @@ economix.forms = (() => {
   const when = e => { const p = local(Date.parse(e.time)); return `${p.weekday} ${p.day} ${p.month}` + (e.date_only ? '' : ` ${p.hour}:${p.minute}`); };
 
   function lineCard(card, view, w, h) {
-    const L = view.group(card.lines, card).map((l, i) => ({ ...l, cls: LINE[i], up: /[1-9]/.test(l.stepText) ? Math.sign(l.last - l.prev) : 0 })), live = L.filter(l => !l.missing), n = level(w, h);
+    const L = view.group(card.lines, card).map((l, i) => ({ ...l, implied: card.implied, cls: LINE[i], up: /[1-9]/.test(l.stepText) ? Math.sign(l.last - l.prev) : 0 })), live = L.filter(l => !l.missing), n = level(w, h);
     const tip = p => ({ title: card.title, rows: L.map(l => ({ state: l.cls, value: l.missing ? 'no data' : C.withEstimate(l), label: l.label.split('|')[0] + (l.missing ? `: ${l.id}` : `${l.tag ? ' ' + l.tag : ''}  ${l.stepText}  ${period(l.p[l.i])}`) })), ...p, ...(p && { title: `${card.title}, ${p.title}` }) });
     if (n === 0) return mosaic(card, L, w, h, () => tip(), { columns: Math.min(L.length, w > h * 2.4 ? 4 : 2) });
     if (!live.length) return { svg: head(card, w, clamp(h / 9, 8, 13)) + T(w / 2, h / 2 + 4, 'no data', clamp(h / 8, 8, 14), 'dim', 'middle'), hover: () => tip() };
@@ -399,21 +399,31 @@ economix.forms = (() => {
   /* ---------- curve: value by maturity, for one economy at four dates or for up to four economies ---------- */
 
   const DATES = [[0, 'now'], [30, '1m ago|1m'], [91, '3m ago|3m'], [365, '1y ago|1y']];
+  const maturity = (card, m) => card.contract ? card.contract + m : m < 1 ? `${Math.round(m * 12)}m` : `${+m.toFixed(1)}y`;
   function curveData(card, view) {
-    const read = (points, days) => points.map(([m, spec]) => {
-      const l = view.line(spec, '1d'), point = days ? past(view, spec, view.time - days * DAY) : [l.last, l.date, l.scale];
-      return [m, point?.[0], l, point?.[1], point?.[2]];
-    });
+    function read(points, days) {
+      const pts = points.map(([m, spec]) => {
+        const l = view.line(spec, '1d'), point = days ? past(view, spec, view.time - days * DAY) : [l.last, l.date, l.scale];
+        return [m, point?.[0], l, point?.[1], point?.[2]];
+      });
+      if (card.contract) {
+        // A contract rank from an older settlement can refer to a different delivery month.
+        const latest = pts.map(p => p[3]).filter(Boolean).sort().at(-1);
+        for (const p of pts) if (p[3] !== latest) p[1] = null;
+      }
+      return pts;
+    }
     return card.curves.length === 1 ? DATES.map(([days, label]) => ({ label, pts: read(card.curves[0].points, days) })) : card.curves.map(c => ({ label: c.label, pts: read(c.points, 0) }));
   }
   function curve(card, view, w, h) {
     const n = level(w, h), one = card.curves.length === 1;
     const live = curveData(card, view).map((c, i) => ({ ...c, cls: LINE[i], pts: c.pts.filter(p => p[1] != null) })).filter(c => c.pts.length > 1);
-    if (!live.length) return { svg: head(card, w, clamp(h / 9, 8, 12)) + (n ? T(w / 2, h / 2 + 4, 'no data', 10, 'dim', 'middle') : ''), hover: () => ({ title: card.title, rows: [{ state: 'off', value: 'no data', label: '' }] }) };
-    const now = live[0].pts, [, high, { unit, dp }] = now.at(-1), at = m => now.find(p => p[0] === m)?.[1], name = m => m < 1 ? `${Math.round(m * 12)}m` : `${+m.toFixed(1)}y`;
-    const slope = at(2) != null && at(10) != null ? `10y−2y ${signed((at(10) - at(2)) * 100, 0)}bp` : `${name(now.at(-1)[0])}−${name(now[0][0])} ${signed((high - now[0][1]) * 100, 0)}bp`;
+    if (!live.length) return { svg: n === 0 ? tile(card, w, h, null, true) : head(card, w, clamp(h / 9, 8, 12)) + T(w / 2, h / 2 + 4, 'no data', 10, 'dim', 'middle'), hover: () => ({ title: card.title, rows: [{ state: 'off', value: 'no data', label: '' }] }) };
+    const now = live[0].pts, [, high, { unit, dp }] = now.at(-1), at = m => now.find(p => p[0] === m)?.[1], name = m => maturity(card, m);
+    const delta = d => card.contract ? signed(d, dp) : signed(d * 100, 0) + 'bp';
+    const slope = !card.contract && at(2) != null && at(10) != null ? `10y−2y ${signed((at(10) - at(2)) * 100, 0)}bp` : `${name(now.at(-1)[0])}−${name(now[0][0])} ${delta(high - now[0][1])}`;
     /* The end of each line. A past curve shows the change from that date to now. */
-    const ends = live.map((c, i) => { const [, v, l] = c.pts.at(-1), move = one && i ? high - v : l.last - (l.prev ?? l.last); return { ...l, cls: c.cls, label: c.label, spec: `${l.spec}|${i}`, last: v, lastText: C.text(v, unit, dp), est: [], up: Math.round(move * 100), stepText: one && !i ? '' : signed(move * 100, 0) + 'bp', state: one && i ? C.state(Math.sign(move) * (l.rule.up || 1)) : l.state }; });
+    const ends = live.map((c, i) => { const [, v, l] = c.pts.at(-1), move = one && i ? high - v : l.last - (l.prev ?? l.last); return { ...l, cls: c.cls, label: c.label, spec: `${l.spec}|${i}`, last: v, lastText: C.text(v, unit, dp), est: [], up: card.contract ? move : Math.round(move * 100), stepText: one && !i ? '' : delta(move), state: one && i ? C.state(Math.sign(move) * (l.rule.up || 1)) : l.state }; });
     const tip = p => ({ title: card.title, rows: ends.map(e => ({ state: e.cls, value: e.lastText, label: `${e.label.split('|')[0]} ${name(now.at(-1)[0])} ${e.stepText}` })), ...p });
     if (n === 0) return mosaic(card, now.map(p => p[2]), w, h, () => tip(), { columns: w > h ? now.length : 1 });
     const size = n === 1 ? clamp(Math.min(h / 5.5, w / 12), 8, 10.5) : clamp(Math.min(w / 24, h / 11), 9, 14), axes = n > 1;
@@ -425,7 +435,7 @@ economix.forms = (() => {
     }
     const y = size + 3.5, as = clamp(h / 14, 8, 11), ph = h - y - (axes ? as + 4 : 2), tag = tags(ends, n === 1 ? clamp(Math.min(ph / 4.7, w / 13), 7, 9) : clamp(Math.min(h / 12.5, w / 21), 8, 12.5), w, ph), pw = w - 6 - tag.w - (tag.w ? 3 : 0);
     const ms = live.flatMap(c => c.pts.map(p => p[0])), vs = live.flatMap(c => c.pts.map(p => p[1])), m0 = Math.min(...ms), m1 = Math.max(...ms), pad = (Math.max(...vs) - Math.min(...vs) || 1) * 0.06, lo = Math.min(...vs) - pad, hi = Math.max(...vs) + pad;
-    const pos = m => Math.log1p(m * 3), X = m => 5 + (pos(m) - pos(m0)) / (pos(m1) - pos(m0) || 1) * (pw - 5), Y = v => y + (hi - v) / (hi - lo) * ph;
+    const pos = m => card.contract ? m : Math.log1p(m * 3), X = m => 5 + (pos(m) - pos(m0)) / (pos(m1) - pos(m0) || 1) * (pw - 5), Y = v => y + (hi - v) / (hi - lo) * ph;
     let s = side + head(card, w, size, [`${period(now.at(-1)[2].date)} · ${slope}`, slope, period(now.at(-1)[2].date)]), over_ = '';
     if (axes) {
       const ty = ticks(lo, hi, clamp(Math.floor(ph / (as * 2.7)), 1, 8)), step = ty[1] - ty[0], d = ty.every(Number.isInteger) ? 0 : step < 0.1 || /[2]5$/.test(String(step)) ? 2 : 1;
@@ -631,7 +641,7 @@ economix.forms = (() => {
       return cells;
     });
     if (card.curves) return curveData(card, view).flatMap(c => c.pts.map(([m, v, l, period, scale]) => ({
-      ...row(l, name(c) + ' · ' + (m < 1 ? m * 12 + 'm' : m + 'y')), period, scale, value: v == null ? null : C.text(v, l.unit, l.dp), estimates: []
+      ...row(l, name(c) + ' · ' + maturity(card, m)), period, scale, value: v == null ? null : C.text(v, l.unit, l.dp), estimates: []
     })));
     if (card.map) return Object.keys(economix.shapes[card.map].paths).map(code => row(areaValue(card, view, code), view.place(code)));
     if (card.form === 'news') return view.news().map(item => ({ label: item.title, item }));

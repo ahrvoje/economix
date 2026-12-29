@@ -322,7 +322,7 @@ economix.controller = (() => {
       if (!scale) return null;
       const p = this.#s.axes[scale], v = s.points[scale];
       const part = s.unit.startsWith('fraction');                            // 0.031 is shown as 3.1%
-      return { id, scale, p, t: p.map(moment), v: Array(p.length - v.length).fill(null).concat(part ? v.map(x => x == null ? null : x * 100) : v), unit: part ? '%' : s.unit, dp: part ? 1 : decimals(s) };
+      return { id, scale, p, t: p.map(moment), v: Array(p.length - v.length).fill(null).concat(part ? v.map(x => x == null ? null : x * 100) : v), unit: part ? '%' : s.unit, dp: part ? 1 : decimals(s, id) };
     }
 
     /* The standard form of one line, cell or quote. spec: 'id', 'id@show', 'id@show:other id', and with '~1w' only at this interval.
@@ -435,7 +435,8 @@ economix.controller = (() => {
   }
 
   /* Decimals of the published level. undefined: they follow from the size of the number. */
-  function decimals({ unit, topic, last: [, v] }) {
+  function decimals({ unit, topic, last: [, v] }, id) {
+    if (id.includes('.futures.')) return unit === 'USD per barrel' ? 3 : 4;
     if (unit === '%') return ['Central banks', 'Money markets', 'Bonds', 'Credit'].includes(topic) ? 2 : 1;
     if (/^(grade|score)/.test(unit)) return 0;
     if (/^%|^per 1000|^thousand/.test(unit)) return 1;

@@ -1,6 +1,6 @@
 'use strict';
 /* Divides an area completely between cards: no gaps, no overlaps, for any number of cards.
-   items: [{id, group, domain, block, weight, across, row}] -> Map id -> {x, y, w, h}. Equal input always gives equal output.
+   items: [{id, group, domain, block, weight, across, row}] -> Map id -> {x, y, w, h, parents}. Equal input always gives equal output.
    across: the group is a block with this number of columns, filled row by row in the order of the items.
    aspect: the best width / height of a card. */
 economix.layout = (items, W, H, aspect) => {
@@ -21,8 +21,8 @@ economix.layout = (items, W, H, aspect) => {
         for (const [{ list }, area] of divide(blocks, box, shape)) {
           const wide = list[0].across ? aspect * 1.3 : aspect;
           const parts = list[0].row ? rows(list, area) : list[0].across ? columns(list, area, wide) : divide(list, area, wide);
-          for (const [it, r] of parts) {
-            placed.push([it.id, r]);
+          for (const [it, r, row] of parts) {
+            placed.push([it.id, { ...r, parents: row ? [box, area, row] : [box, area] }]);
             cost += it.weight * Math.log(r.w / r.h / wide) ** 2;
           }
         }
@@ -35,7 +35,10 @@ economix.layout = (items, W, H, aspect) => {
   }
   /* An edge that two cards share must be the same number for both, so that it falls on the same pixel. */
   const snap = v => Math.round(v * 1024) / 1024;
-  for (const [id, r] of best.out) { const x = snap(r.x), y = snap(r.y); best.out.set(id, { x, y, w: snap(r.x + r.w) - x, h: snap(r.y + r.h) - y }); }
+  for (const r of new Set([...best.out.values()].flatMap(r => [...r.parents, r]))) {
+    r.w = snap(r.x + r.w) - snap(r.x); r.h = snap(r.y + r.h) - snap(r.y);
+    r.x = snap(r.x); r.y = snap(r.y);
+  }
   return best.out;
 
   /* A named row never wraps, even on a portrait screen. */
@@ -55,7 +58,10 @@ economix.layout = (items, W, H, aspect) => {
     let at = y;
     for (let i = 0; i < list.length; i += n) {
       const row = list.slice(i, i + n), high = total(row) / total(list) * h;
-      row.forEach((it, k) => res.push([it, { x: x + k * w / n, y: at, w: w / n, h: high }]));
+      for (let k = 0; k < n; k += across) {
+        const group = { x: x + k * w / n, y: at, w: across * w / n, h: high };
+        for (let j = k; j < k + across; j++) res.push([row[j], { x: x + j * w / n, y: at, w: w / n, h: high }, group]);
+      }
       at += high;
     }
     return res;

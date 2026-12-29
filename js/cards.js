@@ -31,6 +31,9 @@ economix.cards = (() => {
   const quotes = (id, size, title, short, lines) => add('quotes', id, size, title, short, { lines });
   const table = (id, size, title, short, rows, ...cols) => add('table', id, size, title, short, { rows, cols });
   const curve = (id, size, title, short, ...curves) => add('curve', id, size, title, short, { curves });
+  const futures = (id, title, short, prefix, count, spec) => add('curve', id, 6, title, short, {
+    contract: prefix, curves: [{ label: short, points: Array.from({ length: count }, (_, i) => [i + 1, spec + (i + 1)]) }]
+  });
   const map = (id, size, title, short, shape, view, ...of) => add('map', id, size, title, short, { map: shape, view, of });
   const code = k => k === 'gb' ? 'UK' : k.toUpperCase(), both = k => `${NAME[k] ?? code(k)}|${code(k)}`;
   const lands = codes => codes.split(' ').map(k => [both(k), k]);
@@ -68,6 +71,8 @@ economix.cards = (() => {
   line('power', 8, 'Electricity in Europe, EUR per MWh', 'Electricity', four('de fr it hr', 'en.power.{}'));
 
   start('supply', { domain: 'commodities', natural: '1m', years: 2 });
+  futures('wti_futures', 'WTI crude oil futures, 5-day mean settlement, USD/bbl', 'WTI futures', 'M+', 12, 'en.wti.futures.m');
+  futures('gas_futures', 'Henry Hub gas futures, 5-day mean settlement, USD/MMBtu', 'Gas futures', 'M+', 12, 'en.henryhub.futures.m');
   line('precious', 6, 'Precious metal prices', 'Precious', [['Gold', 'cmd.gold'], ['Silver', 'cmd.silver'], ['Platinum|Plat', 'cmd.platinum'], ['Palladium|Pall', 'cmd.palladium']], { rebase: true });
   line('fao', 4, 'FAO world food prices, 2014–16 = 100', 'FAO food', [['Cereals', 'cmd.fao.cereals'], ['Oils', 'cmd.fao.oils'], ['Meat', 'cmd.fao.meat'], ['Dairy', 'cmd.fao.dairy']]);
   line('softs', 3, 'Tropical crop prices', 'Crop prices', [['Coffee', 'cmd.coffee_arabica'], ['Cocoa', 'cmd.cocoa'], ['Sugar', 'cmd.sugar'], ['Cotton', 'cmd.cotton']], { rebase: true });
@@ -161,6 +166,13 @@ economix.cards = (() => {
   line('spread_us', 4, 'US 10y yield less foreign yields, bp', 'US spreads', [['Germany|DE', 'us.y10@spread:de.y10'], ['UK', 'us.y10@spread:gb.y10'], ['Japan|JP', 'us.y10@spread:jp.y10']]);
   line('real_yield', 5, 'US inflation-linked bond yields, %', 'US real yields', [['5 years|5y', 'us.real.y5'], ['10 years|10y', 'us.real.y10'], ['30 years|30y', 'us.real.y30'], ['5y5y', 'us.real.5y5y']]);
   start('rates');
+  for (const [k, label] of [['us', 'US Treasury'], ['ea', 'Euro area AAA']]) {
+    curve('fwd_curve_' + k, 5, label + ' instantaneous forward rates, %', code(k) + ' fwd curve',
+      { label, points: [1, 2, 3, 5, 7, 10, 15, 20].map(m => [m, k + '.fwd.' + m + 'y']) });
+  }
+  line('sofr_futures', 5, 'SOFR futures options, implied 3-month mean rates, %', 'SOFR implied', [
+    ['1st window|Q1', 'us.sofr.implied.q1'], ['2nd window|Q2', 'us.sofr.implied.q2'], ['3rd window|Q3', 'us.sofr.implied.q3'], ['4th window|Q4', 'exp.us.policy.1y']
+  ], { implied: true });
   line('forward_us', 5, 'US forward rates', 'US forward', [['1y in 1y|1y1y', 'us.fwd.1y1y'], ['1y in 4y|4y1y', 'us.fwd.4y1y'], ['1y in 9y|9y1y', 'us.fwd.9y1y'], ['Fed rate|Fed', 'us.policy']]);
   line('forward_ea', 5, 'Euro area forward rates', 'EA forward', [['In 1 year|1y', 'ea.fwd.1y'], ['In 3 years|3y', 'ea.fwd.3y'], ['In 10 years|10y', 'ea.fwd.10y'], ['ECB rate|ECB', 'ea.policy']]);
   line('money_us', 4, 'US money market rates, %', 'US cash rates', [['SOFR', 'us.sofr'], ['Fed funds|EFFR', 'us.effr'], ['Bills 3m|3m', 'us.y3m'], ['On reserves|IORB', 'us.iorb']]);
@@ -273,6 +285,7 @@ economix.cards = (() => {
 
   /* ---------- risk ---------- */
   start('risk');
+  futures('vix_futures', 'VIX volatility futures, monthly settlements in points', 'VIX futures', 'VX', 8, 'risk.us.vix.futures.m');
   line('ciss', 5, 'Financial stress index by economy (CISS)', 'CISS', four('us ea gb cn', 'risk.{}.ciss'));
   line('ofr', 4, 'OFR world financial stress index by component', 'OFR stress', [['Credit', 'risk.world.ofr_fsi.credit'], ['Equity', 'risk.world.ofr_fsi.equity'], ['Funding|Fund', 'risk.world.ofr_fsi.funding'], ['Volatility|Vol', 'risk.world.ofr_fsi.volatility']]);
   line('nfci', 4, 'US financial conditions, average = 0', 'Conditions', [['All', 'risk.us.nfci'], ['Risk', 'risk.us.nfci.risk'], ['Credit', 'risk.us.nfci.credit'], ['Leverage|Lev', 'risk.us.nfci.leverage']]);
