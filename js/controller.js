@@ -146,6 +146,11 @@ economix.controller = (() => {
     spread: (r, other, view) => pair(r, view.raw(other, r.scale), (a, b) => (a - b) * 100, BP),
     minus: (r, other, view) => pair(r, view.raw(other, r.scale), (a, b) => a - b, {}),
     ratio: (r, other, view) => pair(r, view.raw(other, r.scale), (a, b) => b ? a / b : null, { unit: 'ratio', dp: undefined }),
+    gbptonne: (r, other, view) => {
+      const fx = view.raw(other, r.scale, true);
+      if (r.unit !== 'US cents per pound' || fx?.unit !== 'USD per GBP') return null;
+      return each(r, (cents, i) => fx.v[i] ? cents * 10 / (0.45359237 * fx.v[i]) : null, { unit: 'GBP per tonne', dp: 0, tag: 'converted' });
+    },
     share: (r, other, view) => pair(r, view.raw(other, r.scale), (a, b) => b ? a / b * 100 : null, { unit: '%', dp: 1 }),
     real: (r, other, view) => {
       const rhs = view.first(inflation(other), '', r.scale);
@@ -352,7 +357,7 @@ economix.controller = (() => {
       const days = Math.max(0, Math.floor((this.now - (earlier ? t[i] : own.t[latest])) / DAY));
       const failed = s.status === 'stale' || !!rhs?.failed, stale = failed || days > LATE[s.freq] || !!rhs?.stale, age = Math.max(days, rhs?.age ?? 0);
       const conflict = s.check && !s.check.agrees ? s.check : rhs?.conflict ?? null, score = stale ? null : conflict ? 0 : judge(key, v, i);
-      const points = unit === '%' || unit === 'bp', ratio = show === 'index' || show === 'level' && !unit.startsWith('grade');
+      const points = unit === '%' || unit === 'bp', ratio = show === 'index' || show === 'gbptonne' || show === 'level' && !unit.startsWith('grade');
       const step = prev == null ? null : points ? (last - prev) * (unit === '%' && dp === 2 ? 100 : 1) : ratio ? change(last, prev) : last - prev;
       const x = { spec, id, show, other: rhs?.spec, label: s.name, name: s.name, geo: s.geo, unit, dp, tag: tag ?? '', scale, p, t, v, i, last, prev, score, stale, age,
         state: state(score), conflict, failed, source: rhs?.source && rhs.source !== s.source ? `${s.source} / ${rhs.source}` : s.source, page: s.page, retrieved: s.retrieved,
@@ -436,6 +441,8 @@ economix.controller = (() => {
 
   /* Decimals of the published level. undefined: they follow from the size of the number. */
   function decimals({ unit, topic, last: [, v] }, id) {
+    if (unit === 'EUR per kWh') return 4;
+    if (unit === 'EUR per MWh' && id.includes('.futures.')) return 2;
     if (id.includes('.futures.')) return unit === 'USD per barrel' ? 3 : 4;
     if (unit === '%') return ['Central banks', 'Money markets', 'Bonds', 'Credit'].includes(topic) ? 2 : 1;
     if (/^(grade|score)/.test(unit)) return 0;

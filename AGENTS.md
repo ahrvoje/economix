@@ -87,14 +87,14 @@ The reader is a finance professional who looks at the wall many times each day. 
 - Name the measure in the card title. Show the unit and basis. Keep the sources of each element accessible from **Sources** and reproducible from [SOURCE.md](SOURCE.md).
 - Read calendars down each column. Put the latest completed release first and the next upcoming release first.
 
-- A plot shows four series that clearly belong together. Do not show series one by one. This is true for all subjects, also for currencies.
-- The colours of the four lines are always red, blue, yellow and magenta, in this order.
+- A plot usually shows four related series. Use more lines when the comparison needs a complete group. Do not show series one by one. This is true for all subjects, also for currencies.
+- The first four lines are red, blue, yellow and magenta, in this order. Use contrasting colours for additional lines. **[A]** Lines five to seven are white, green and cyan.
 - Inflation, yield and policy rate form a trio: three plots side by side for the same economies. The trios are next to each other. The reader can thus compare quickly in both directions: the three subjects of one group of economies, and one subject between the groups.
 - Commodities cover three regions (US, EU, Asia) and three categories (food, raw materials, energy). Energy means oil, electricity and gas.
 - **[A]** A plot has fewer than four series only if no fourth one belongs to the group. The small plots of the calendar show one event each.
 - **[A]** The same economy has the same colour in all plots of a trio, and in all plots with the same group of economies.
 - **[A]** The trios and the commodities each form a block with fixed columns, so that the plots of one subject are exactly above each other. All other groups divide their area freely.
-- **[A]** If the four series have different units, as currencies do, the lines show the change in % since the start of the plot. The real values stand at the ends of the lines.
+- **[A]** If the series have different units, as currencies do, the lines show the change in % since the start of the plot. The real values stand at the ends of the lines.
 - **[A]** A plot has no legend. The name, the last value, the next estimate and the change of each line stand at its end, with as much detail as fits. The full details are in the tooltip and at level 3.
 - Include all values in the vertical range of a plot, including extreme observations and visible estimates.
 - Align the time axis down each column of plots. The same date has the same horizontal position in every row.
@@ -112,14 +112,16 @@ The reader is a finance professional who looks at the wall many times each day. 
 |---|---|---|
 | Black | `#000000` | Background |
 | Eggshell | `#F0EAD6` | Text and neutral lines |
-| Green | `#00C853` | Favourable. For a series with no good or bad direction, such as a currency pair: rise |
+| Green | `#00C853` | Favourable. For a series with no good or bad direction, such as a currency pair: rise. In a plot: line 6 |
 | Red | `#FF3B30` | Unfavourable. For a series with no good or bad direction: fall. In a plot: line 1 |
 | Blue | `#3D7DFF` | In a plot: line 2. Frame of a card that shows a past date |
 | Yellow | `#FFD600` | Neutral, near a limit, or needs attention. In a plot: line 3 |
 | Magenta | `#FF70E0` | In a plot: line 4 |
+| White | `#FFFFFF` | Pointer and line 5 |
+| Cyan | `#00E5FF` | Line 7 |
 | Grey | `#808080` | Stale or missing data, grid lines |
 
-- The lines of a plot have their own colours: red, blue, yellow and magenta. There they name the series and do not mean good or bad.
+- The line colours identify series. They do not mean good or bad.
 - **[A]** The colours of good and bad stay in tables, lists, maps, the smallest cards, and in the change at the end of each line.
 - **[A]** A thin green line in a plot is the target, for example 2% inflation. A thin eggshell line is zero.
 - **[A]** Define all colours once, in `css/style.css`. Use no other colours without the owner's agreement.
@@ -163,7 +165,7 @@ Each plot uses the natural time scale of its data. One plot point is the natural
 - The reader cannot change the time scale for now. Do not add keys or controls for it.
 - **[A]** Each plot shows the interval of its points, for example `1m`.
 - **[A]** The lines of one plot share one interval: the longest natural interval of its series. An exception is quarterly data beside monthly data: the plot is then monthly.
-- Show two years of commodity prices and four years of government yields. **[A]** Use monthly points for both. Keep all three plots of each inflation, yield and policy trio on the same four-year history. A yield curve still uses maturities and actual observation dates.
+- Show two years of commodity prices and four years of government yields. **[A]** Use monthly points for both. Industrial electricity and gas tariffs use the latest published half of each year. Keep all three plots of each inflation, yield and policy trio on the same four-year history. A yield curve still uses maturities and actual observation dates.
 - When a central bank watchlist has enough space, show recent data and the next available estimate on the left and published history on the right. **[A]** Use one year and up to eight years.
 - **[A]** Shortcut keys do nothing while the reader types in an input field, for example the date.
 
@@ -262,7 +264,9 @@ The wall covers all these topics. **[A]** The examples are a start, not a full l
 - South America
 - Africa
 - Croatia
-- Ex-Yugoslavia
+- Croatia and its neighbours include Croatia, Slovenia, Hungary, Italy, Serbia, Bosnia and Herzegovina and Montenegro.
+- Ex-Yugoslavia includes all six former republics. Keep Kosovo separate in the wider regional table.
+- **[A]** For Central Europe, compare the Visegrád Four and Romania. Use the same country order across subjects. Omit a country only if there is no comparable instrument or series.
 - The ring around ex-Yugoslavia: Italy, Austria, Hungary and others. **[A]** The others are Romania, Bulgaria, Greece and Albania.
 
 Croatia and its neighbourhood get more depth than their share of the world economy would suggest.

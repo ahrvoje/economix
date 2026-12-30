@@ -125,6 +125,9 @@ for _n in (5, 7, 10, 20, 30):
     bond("US", _n, (f"ustreasury:real_yield_curve/{_n} YR", f"frb:H15/RIFLGFCY{_n:02d}_XII_N.B"), kind="Real yield (TIPS)", what="real.y{}")
 _STAFF = "Model of Federal Reserve staff, new data once in a week. It is not an official release."
 add("US", "bei.5y5y", "Inflation compensation, 5 years in 5 years", "fedcurves:feds200805/BKEVEN5F05", _BOND, note=_STAFF)
+for _n in (2, 5, 10, 20):
+    add("US", f"bei.fwd{_n}", f"Instantaneous forward inflation compensation in {_n} years", f"fedcurves:feds200805/BKEVENF{_n:02d}", _BOND,
+        note="Continuously compounded. Includes inflation risk and liquidity premiums. " + _STAFF)
 add("US", "real.5y5y", "Real forward rate, 5 years in 5 years", "fedcurves:feds200805/TIPS5F5", _BOND, note=_STAFF)
 for _n in (1, 4, 9):
     add("US", f"fwd.{_n}y1y", f"Forward rate, 1 year in {_n} year{'s' * (_n > 1)}", f"fedcurves:feds200628/SVEN1F{_n:02d}", _BOND, note=_STAFF)

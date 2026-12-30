@@ -58,6 +58,8 @@ class Controller(unittest.TestCase):
                 "t.flow": series("1m", months(lambda y, m: float(m)), unit="USD bn", agg="sum", topic="Economic activity"),
                 "t.rate": series("1m", months(lambda y, m: 4.0 + m / 100), unit="%", topic="Bonds"),
                 "t.base": series("1m", months(lambda y, m: 3.0), unit="%", topic="Bonds"),
+                "t.copper": series("1m", {"2026-09": 453.59237, "2026-10": 400, "2026-11": 453.59237}, "US cents per pound"),
+                "t.fx": series("1m", {"2026-09": 1.25, "2026-11": 1.6}, "USD per GBP"),
                 "t.gdp": series("1q", {f"{y}-Q{q}": 100.0 * 1.01 ** ((y - 2020) * 4 + q) for y in range(2020, 2027) for q in (1, 2, 3, 4) if (y, q) < (2026, 4)}, topic="Economic activity"),
                 "t.day": series("1d", days, unit="points", topic="Equities", points={"1w": list(weeks.values())}),
                 "t.old": series("1d", {n: 1.0 + i for i, n in enumerate(AXES["1d"][:-12])}, unit="points", topic="Equities"),
@@ -81,6 +83,14 @@ class Controller(unittest.TestCase):
 
     def line(self, spec, scale="1m"):
         return self.page.evaluate("""([snap, spec, scale]) => { economix.index([snap.time.replaceAll(':', '')]); economix.snapshot(snap); return economix.controller.open(snap.time.replaceAll(':', '')).then(v => { const l = v.line(spec, scale); return { ...l, table: economix.controller.withEstimate(l) }; }); }""", [self.snap, spec, scale])
+
+    def test_london_metal_conversion(self):
+        x = self.line("t.copper@gbptonne:t.fx")
+        self.assertEqual(x["unit"], "GBP per tonne")
+        self.assertAlmostEqual(x["last"], 6250)
+        self.assertAlmostEqual(x["prev"], 8000)
+        self.assertIsNone(x["v"][x["p"].index("2026-10")])
+        self.assertTrue(self.line("t.copper@gbptonne:t.rate")["missing"])
 
     def test_year_on_year(self):
         x = self.line("t.grow@yoy")

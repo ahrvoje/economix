@@ -1,6 +1,6 @@
 'use strict';
 /* Plot forms. Each form draws one card as SVG text from controller data: (card, view, w, h) -> {svg, hover}.
-   The size in pixels alone selects the level of detail. The lines of a plot have the colours s1 to s4, in this order.
+   The size in pixels alone selects the level of detail. Lines use the numbered series colours in order.
    All other colours come only from states and scores of the controller. */
 economix.forms = (() => {
   const { esc, clamp, width, ticks, num, signed } = economix.tools;
@@ -10,7 +10,7 @@ economix.forms = (() => {
   const local = t => Object.fromEntries(ZAGREB.formatToParts(t).map(p => [p.type, p.value]));
   const level = (w, h) => w < 60 || h < 32 ? 0 : w < 156 || h < 86 ? 1 : w < 560 || h < 300 ? 2 : 3;
   const f1 = x => +x.toFixed(1);
-  const LINE = ['s1', 's2', 's3', 's4'];
+  const lineClass = i => 's' + (i + 1);
 
   /* ---------- small parts ---------- */
 
@@ -240,14 +240,14 @@ economix.forms = (() => {
   const when = e => { const p = local(Date.parse(e.time)); return `${p.weekday} ${p.day} ${p.month}` + (e.date_only ? '' : ` ${p.hour}:${p.minute}`); };
 
   function lineCard(card, view, w, h) {
-    const L = view.group(card.lines, card).map((l, i) => ({ ...l, implied: card.implied, cls: LINE[i], up: /[1-9]/.test(l.stepText) ? Math.sign(l.last - l.prev) : 0 })), live = L.filter(l => !l.missing), n = level(w, h);
+    const L = view.group(card.lines, card).map((l, i) => ({ ...l, implied: card.implied, cls: lineClass(i), up: /[1-9]/.test(l.stepText) ? Math.sign(l.last - l.prev) : 0 })), live = L.filter(l => !l.missing), n = level(w, h);
     const tip = p => ({ title: card.title, rows: L.map(l => ({ state: l.cls, value: l.missing ? 'no data' : C.withEstimate(l), label: l.label.split('|')[0] + (l.missing ? `: ${l.id}` : `${l.tag ? ' ' + l.tag : ''}  ${l.stepText}  ${period(l.p[l.i])}`) })), ...p, ...(p && { title: `${card.title}, ${p.title}` }) });
     if (n === 0) return mosaic(card, L, w, h, () => tip(), { columns: Math.min(L.length, w > h * 2.4 ? 4 : 2) });
     if (!live.length) return { svg: head(card, w, clamp(h / 9, 8, 13)) + T(w / 2, h / 2 + 4, 'no data', clamp(h / 8, 8, 14), 'dim', 'middle'), hover: () => tip() };
     const size = n === 1 ? clamp(Math.min(h / 5.5, w / 12), 8, 10.5) : clamp(Math.min(w / 24, h / 11), 9, 14), side = n === 3 ? clamp(w * 0.28, 190, 380) : 0, pw = w - side, y = size + 3.5;
     const top = live.reduce((a, b) => b.t[b.i] > a.t[a.i] ? b : a), date = top.scale === '1d' ? period(top.date) : period(top.p[top.i]), basis = top.y && top.start ? live.some(l => l.start !== top.start) ? '% from first' : `% since ${period(top.start)}` : '';
     const ev = n > 1 && h > 128 ? live.map(l => view.next(l.id, l.show)).filter(Boolean).sort((a, b) => a.time < b.time ? -1 : 1)[0] : null, fs = size * 0.8, foot = ev ? fs + 3 : 2;
-    const p = plot(L, 3, y, pw - 6, h - y - foot, { axes: n > 1 ? 1 : 0, named: n === 1 ? clamp(Math.min((h - y) / 4.7, w / 13), 7, 9) : clamp(Math.min(h / 12.5, w / 21), 8, 12.5) });
+    const p = plot(L, 3, y, pw - 6, h - y - foot, { axes: n > 1 ? 1 : 0, named: n === 1 ? clamp(Math.min((h - y) / Math.max(4.7, L.length * 1.15), w / 13), 7, 9) : clamp(Math.min(h / 12.5, w / 21), 8, 12.5) });
     const span = card.years && card.years + 'y';
     let s = head(card, pw, size, [[basis, span, top.scale, date], [span, top.scale, date], [span, date], [span || date]].map(a => a.filter(Boolean).join(' · '))) + p.svg;
     if (ev) s += T(4, h - 3, cut(['next ' + when(ev), ev.name, ev.consensus != null && `est. ${C.text(ev.consensus, ev.unit, 1)}`, ev.previous != null && `prev. ${C.text(ev.previous, ev.unit, 1)}`].filter(Boolean).join(' · '), pw - 8, fs), fs, 'dim');
@@ -403,7 +403,7 @@ economix.forms = (() => {
     return traces.finish(s, at);
   }
 
-  /* ---------- curve: value by maturity, for one economy at four dates or for up to four economies ---------- */
+  /* ---------- curve: value by maturity, for one economy at four dates or for several economies ---------- */
 
   const DATES = [[0, 'now'], [30, '1m ago|1m'], [91, '3m ago|3m'], [365, '1y ago|1y']];
   const maturity = (card, m) => card.contract ? card.contract + m : m < 1 ? `${Math.round(m * 12)}m` : `${+m.toFixed(1)}y`;
@@ -424,7 +424,7 @@ economix.forms = (() => {
   }
   function curve(card, view, w, h) {
     const n = level(w, h), one = card.curves.length === 1;
-    const live = curveData(card, view).map((c, i) => ({ ...c, cls: LINE[i], pts: c.pts.filter(p => p[1] != null) })).filter(c => c.pts.length > 1);
+    const live = curveData(card, view).map((c, i) => ({ ...c, cls: lineClass(i), pts: c.pts.filter(p => p[1] != null) })).filter(c => c.pts.length > 1);
     if (!live.length) return { svg: n === 0 ? tile(card, w, h, null, true) : head(card, w, clamp(h / 9, 8, 12)) + T(w / 2, h / 2 + 4, 'no data', 10, 'dim', 'middle'), hover: () => ({ title: card.title, rows: [{ state: 'off', value: 'no data', label: '' }] }) };
     const now = live[0].pts, [, high, { unit, dp }] = now.at(-1), at = m => now.find(p => p[0] === m)?.[1], name = m => maturity(card, m);
     const delta = d => card.contract ? signed(d, dp) : signed(d * 100, 0) + 'bp';

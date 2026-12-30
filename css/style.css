@@ -1,7 +1,8 @@
 /* All colours of the page. Forms use only the classes and variables below. */
 :root {
   --back: #000000; --text: #F0EAD6; --good: #00C853; --bad: #FF3B30; --flat: #FFD600; --off: #808080; --past: #3D7DFF;
-  --s1: #FF3B30; --s2: #3D7DFF; --s3: #FFD600; --s4: #FF70E0;                     /* the four lines of a plot, always in this order */
+  --s1: #FF3B30; --s2: #3D7DFF; --s3: #FFD600; --s4: #FF70E0;
+  --s5: var(--cursor); --s6: var(--good); --s7: #00E5FF;
   --font: Bahnschrift, "Roboto Condensed", "Arial Narrow", "Segoe UI", system-ui, sans-serif;
   --bar: 23px;
   --title: 25px;
@@ -13,6 +14,7 @@ html, body { height: 100%; overflow: hidden; background: var(--back); color: var
 
 .good { --c: var(--good); } .bad { --c: var(--bad); } .flat { --c: var(--flat); } .off { --c: var(--off); } .text { --c: var(--text); }
 .s1 { --c: var(--s1); } .s2 { --c: var(--s2); } .s3 { --c: var(--s3); } .s4 { --c: var(--s4); }
+.s5 { --c: var(--s5); } .s6 { --c: var(--s6); } .s7 { --c: var(--s7); }
 
 [data-domain=inflation] { --edge: var(--s1); }
 [data-domain=commodities] { --edge: var(--s3); }

@@ -192,6 +192,13 @@ for _k, _name, _code in (("pjm", "Middle Atlantic and Ohio (PJM West)", "PJ"), (
     _steo(f"en.us_power.{_k}", f"Electricity, wholesale price: {_name}", "USD per MWh", "avg", "US", f"ELWHU_{_code}", "Average of the month at the main trading point of the region")
 SERIES.append(S("en.jp_power", "Electricity price for companies in Japan", "index 2020=100", "1m", "avg", E, "JP", "boj:PR01/PRCG20_2202250001", "NSA",
                 "The Japanese exchange does not send its prices to programs"))
+for _period, _label, _count in (("w", "week", 4), ("m", "month", 6), ("q", "quarter", 6), ("y", "year", 6)):
+    for _i in range(1, _count + 1):
+        _rank = f"{_period}{_i}"
+        SERIES.append(S(f"en.power.de.futures.{_rank}", f"German baseload electricity futures, {_label} contract {_i}",
+                        "EUR per MWh", "1d", "last", E, "DE", f"omip:{_rank}",
+                        note="OMIP daily settlement. Rank 1 is the first listed delivery of this length."))
+
 _HALF = "One value for each half year; the year shows its newest half"
 for _g in ("EU", "HR", "SI", "HU", "AT", "IT", "DE", "FR", "RO", "BG", "GR", "RS", "BA", "ME", "MK"):
     _code = {"EU": "EU27_2020", "GR": "EL"}.get(_g, _g)
@@ -200,6 +207,18 @@ for _g in ("EU", "HR", "SI", "HU", "AT", "IT", "DE", "FR", "RO", "BG", "GR", "RS
     if _g != "ME":
         SERIES.append(S(f"en.home_gas.{_g.lower()}", "Gas price for homes, with taxes", "EUR per kWh", "1y", "last", E, _g,
                         f"eurostat:nrg_pc_202?siec=G3000&nrg_cons=GJ20-199&unit=KWH&tax=I_TAX&currency=EUR&geo={_code}", note=_HALF))
+
+for _g in ("HR", "SI", "HU", "IT", "RS", "BA", "ME", "MK", "PL", "CZ", "SK", "RO", "DE", "FR", "AT", "EU"):
+    _code = "EU27_2020" if _g == "EU" else _g
+    for _k, _name, _data, _product, _band in (
+        ("power", "Electricity, 2,000–19,999 MWh per year (ID)", 205, "E7000", "MWH2000-19999"),
+        ("gas", "Natural gas, 10,000–99,999 GJ per year (I3)", 203, "G3000", "GJ10000-99999"),
+    ):
+        if _g == "ME" and _k == "gas":
+            continue
+        SERIES.append(S(f"en.industry.{_k}.{_g.lower()}", _name + ", non-household users", "EUR per kWh", "1y", "last", E, _g,
+                        f"eurostat:nrg_pc_{_data}?siec={_product}&nrg_cons={_band}&unit=KWH&tax=X_VAT&currency=EUR&geo={_code}",
+                        note="Excludes VAT and other recoverable taxes and levies. " + _HALF))
 
 # --- Fuel at the pump in the EU --------------------------------------------------------------------------------------------------------
 _LITRES = "EUR per 1000 litres"
@@ -331,6 +350,9 @@ for _id, _name, _unit, _g, _key in (
     ("eu.maize_fr", "Feed maize, delivered to the port of Bordeaux", "EUR per tonne", "FR", "cereals/Feed maize/FR - Bordeaux - DELPORT"),
     ("eu.maize_hr", "Feed maize, Zagreb", "EUR per tonne", "HR", "cereals/Feed maize/HR - ZAGREB - DEPSILO"),
     ("eu.maize_hu", "Feed maize, Great Plain", "EUR per tonne", "HU", "cereals/Feed maize/HU - Great Plain - FGATE"),
+    ("eu.feed_wheat_de", "Feed wheat, Munich", "EUR per tonne", "DE", "cereals/Feed wheat/DE - München - DEPSILO"),
+    ("eu.feed_barley_it", "Feed barley, Bologna", "EUR per tonne", "IT", "cereals/Feed barley/IT - Bologna - DELFIRST"),
+    ("eu.feed_oats_at", "Feed oats, Wels", "EUR per tonne", "AT", "cereals/Feed oats/AT - Wels - DEPSILO"),
     ("eu.butter", "Butter", _100KG, "EU", "dairy/BUTTER"),
     ("eu.milk_powder", "Skimmed milk powder", _100KG, "EU", "dairy/SMP"),
     ("eu.gouda", "Cheese (Gouda)", _100KG, "EU", "dairy/GOUDA"),
@@ -341,8 +363,9 @@ for _id, _name, _unit, _g, _key in (
     ("eu.eggs_hr", "Eggs, class A", _100KG, "HR", "eggs/HR"),
 ):
     SERIES.append(S(f"cmd.{_id}", _name, _unit, "1w", "last", C, _g, f"dgagri:{_key}", note="Cereals have a delay of up to three weeks" if "cereals" in _key else ""))
-for _k, _g, _key in (("eu.milk", "EU", "EU27_2020"), ("eu.milk_hr", "HR", "hr")):
-    SERIES.append(S(f"cmd.{_k}", "Raw milk, price for farmers", _100KG, "1m", "avg", C, _g, f"dgagri:milk/{_key}"))
+for _g in ("EU", "HR", "SI", "HU", "IT", "AT", "DE"):
+    _suffix, _key = ("", "EU27_2020") if _g == "EU" else ("_" + _g.lower(), _g.lower())
+    SERIES.append(S(f"cmd.eu.milk{_suffix}", "Raw milk, price for farmers", _100KG, "1m", "avg", C, _g, f"dgagri:milk/{_key}"))
 
 # --- Indices and the balance of cereals ------------------------------------------------------------------------------------------------
 for _k, _name, _head in (("all", "All commodities", "Total Index"), ("energy", "Energy", "Energy"), ("nonenergy", "All without energy", "Non-energy"), ("agriculture", "Agriculture", "Agriculture"),

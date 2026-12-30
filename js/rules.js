@@ -50,6 +50,7 @@ economix.controller.rules([
   [/news_sentiment|\.erp/, { rank: 1 }],
   [/^risk\.|\.cape\b|conflict_deaths/, { rank: -1 }],
   [/mineral_share/, { centre: 40, far: 40, dir: -1 }],
+  [/^ship\.rate\.(b[dcps]i|vcfi)/, { up: -1 }],
   [/^ship\./, { rank: 1 }],
   /* energy, raw materials and food are costs; stocks and output help against them. Precious metals have no good or bad direction. */
   [/^en\..*(stocks|storage|spr|supply|output)/, { up: 1 }],

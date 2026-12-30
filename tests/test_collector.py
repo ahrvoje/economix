@@ -432,6 +432,27 @@ class Limits(unittest.TestCase):
 
 
 class Futures(unittest.TestCase):
+    def test_power_settlements(self):
+        from collector.sources.omip import _prices
+        text = 'Prices at 2026-12-30' + ''.join(
+            f'<a href="/en/javali/get_chart/{code}"><span class="name">Name</span> <span class="price up">€{value}</span></a>'
+            for code, value in [('FDBMJAN-27', 60), ('FTBMJAN-27', 200), ('FDBMFEB-27', -2), ('FDBQ2-27', 75)])
+        self.assertEqual(_prices(text), {'m': [60, -2], 'q': [75]})
+        with self.assertRaises(ValueError):
+            _prices(text.replace('FEB', 'MAR'))
+
+    def test_freight_indices(self):
+        from collector.sources.shikyo import fetch
+        from collector.sources.valenciaport import _history
+        class Net:
+            def text(self, url):
+                return '<p>2026年12月24日（木曜日）<br />Baltic Dry Index BDI 3248 (-11)<br />Baltic Capesize Index BCI 5398 (-13)</p>'
+        day = D(2026, 12, 24)
+        self.assertEqual(fetch(['BDI', 'BCI'], Net()), {'BDI': [(day, 3248)], 'BCI': [(day, 5398)]})
+        self.assertEqual(_history('render_data: {"options":{"xAxis":{"categories":["01/2018","02/2018"]},'
+                                  '"series":[{"name":"VCFI","data":[1000,1010.5]}]}},'),
+                         [(D(2018, 1, 1), 1000), (D(2018, 2, 1), 1010.5)])
+
     def test_delivery_months(self):
         from collector.sources.steo_futures import _curve
         rows = [(None, "Month", "STEO", "Settle"),

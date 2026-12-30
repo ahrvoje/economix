@@ -252,17 +252,65 @@ class Page(unittest.TestCase):
             text = p.evaluate("document.getElementById('stage').textContent")
             self.assertNotRegex(text, "NaN|undefined|null|Infinity", key)
 
-    def test_plots_of_four(self):
-        """Up to four lines in one plot, always red, blue, yellow, magenta in this order."""
+    def test_plot_colours(self):
+        """Every series has its own colour, including the largest country group."""
         p = self.open()
-        self.assertEqual(p.evaluate("economix.cards.filter(c => c.form === 'line' && (c.lines.length > 4 || c.lines.length < 1) || c.form === 'curve' && c.curves.length > 4).map(c => c.id)"), [])
-        colours = p.evaluate("['--s1', '--s2', '--s3', '--s4'].map(k => getComputedStyle(document.documentElement).getPropertyValue(k).trim().toUpperCase())")
-        self.assertEqual(len(set(colours)), 4)
+        colours = p.evaluate("""() => {
+          const n = Math.max(...economix.cards.map(c => c.form === 'line' ? c.lines.length : c.curves?.length ?? 0));
+          const el = document.body.appendChild(document.createElement('span'));
+          const result = Array.from({length:n}, (_,i) => {
+            el.className = 's' + (i+1);
+            return getComputedStyle(el).getPropertyValue('--c').trim();
+          });
+          el.remove();
+          return result;
+        }""")
+        self.assertGreaterEqual(len(colours), 7)
+        self.assertNotIn("", colours)
+        self.assertEqual(len(set(colours)), len(colours))
         used = p.evaluate("() => " + LATEST + """.then(v => economix.cards.filter(c => c.form === 'line').map(c => { const el = document.querySelector(`section[data-id=${c.id}]`), L = v.group(c.lines, c);
             return { id: c.id, big: el.offsetWidth > 160 && el.offsetHeight > 90, want: L.flatMap((l, i) => l.missing ? [] : ['s' + (i + 1)]), lines: [...el.querySelectorAll('g[class^=s]')].filter(g => g.querySelector('.line')).map(g => g.getAttribute('class')).sort() }; }))""")
         for x in used:
             if x["big"]:
                 self.assertLessEqual(set(x["lines"]), set(x["want"]), x["id"])
+
+        missing = p.evaluate("""() => {
+          const E = economix, el = document.createElement('div'), bad = [];
+          for (const c of E.cards.filter(c => c.form === 'line' && c.lines.length > 4)) {
+            const v = E.wall.view(c);
+            el.innerHTML = '<svg>' + E.forms.line(c, v, 320, 180).svg + '</svg>';
+            v.group(c.lines, c).forEach((l, i) => {
+              if (l.missing || !el.querySelector('.s' + (i+1) + ' path.line')) bad.push([c.id, l.spec]);
+            });
+          }
+          return bad;
+        }""")
+        self.assertEqual(missing, [])
+
+    def test_regional_groups(self):
+        p = self.open()
+        groups = p.evaluate("""() => Object.fromEntries(economix.cards.filter(c=>c.form==='line').map(c=>
+            [c.id,c.lines.map(([label])=>label.split('|').at(-1).toLowerCase())]))""")
+        for ids, codes in (("cpi_hr gdp_ring unemp_ring eq_ring debt_ring balance_ring wages_ring industry_power", "hr si hu it rs ba me"),
+                           ("ex_yu_cpi ex_yu_gdp ex_yu_unemp ex_yu_wages ex_yu_equity ex_yu_debt ex_yu_balance", "hr si rs ba me mk"),
+                           ("cpi_cee y10_cee policy_cee spread_cee gdp_cee wages_cee eq_cee unemp_cee debt_cee balance_cee power_cee", "pl cz hu sk ro")):
+            for name in ids.split():
+                self.assertEqual(groups[name], codes.split(), name)
+
+    def test_market_inputs(self):
+        p = self.open()
+        rows = p.evaluate("""() => {
+          const E = economix;
+          return Object.fromEntries(E.cards.filter(c => c.lines).map(c => [c.id,
+            E.forms.references(c, E.wall.view(c)).map(r => [r.unit, r.value, r.inputs.map(i => i.id)])]));
+        }""")
+        for group, unit in (("lme_gbp", "GBP per tonne"), ("cn_metals", "CNY per tonne"), ("copper_venues", "US cents per pound"),
+                            ("wage_growth", "%"), ("inflation_forwards", "%"), ("feed", "EUR per tonne"), ("crops", "USD per tonne"),
+                            ("milk", "EUR per 100 kg"), ("baltic_dry", "index points"), ("container_freight", "index Jan 2018=1000")):
+            for got, value, inputs in rows[group]:
+                self.assertEqual(got, unit, inputs)
+                self.assertTrue(value, inputs)
+        self.assertEqual([r[2] for r in rows["lme_gbp"]], [r[2] + ["fx.gbpusd"] for r in rows["eu_raw"]])
 
     def test_blocks(self):
         """The plots of one subject in the trios and in the commodities are exactly above each other, and one row has one height."""
@@ -413,7 +461,9 @@ class Page(unittest.TestCase):
             for (const c of E.cards) {
                 const v = E.wall.view(c), a = E.forms.references(c,v);
                 if (!a.length || a.some(r=>!r.label || !(r.item || r.inputs?.length))) bad.push(c.id);
-                if (c.form === 'line' && (c.domain === 'commodities' || c.row === 'yields')) {
+                if (c.form === 'line' && c.domain === 'commodities' && c.natural === '1y') {
+                    if (v.group(c.lines,c).some(l => l.missing || l.scale !== '1y')) bad.push(c.id);
+                } else if (c.form === 'line' && (c.domain === 'commodities' || c.row === 'yields')) {
                     const years = c.domain === 'commodities' ? 2 : 4;
                     if (c.years !== years || v.group(c.lines,c).some(l => !l.missing &&
                         (l.scale !== '1m' || l.p.length !== years * 12 + 1))) bad.push(c.id);
@@ -423,7 +473,7 @@ class Page(unittest.TestCase):
                     if (!svg.includes('1 year + estimate') || !svg.includes('History up to 8y') ||
                         (a.some(r=>r.estimates?.length) && !svg.includes('line guess'))) bad.push(c.id);
                 }
-                if (c.form === 'table' && c.domain === 'commodities') {
+                if (c.form === 'table' && c.domain === 'commodities' && c.years) {
                     for (const [w,h] of [[1050,695],[347,117],[318,103],[202,480],[389,544]]) {
                         const svg = E.forms.table(c, v, w, h).svg;
                         if ((svg.match(/class="line"/g)||[]).length < c.rows.length ||
@@ -457,13 +507,14 @@ class Page(unittest.TestCase):
                     (out.svg.match(/class="line guess"/g)||[]).length, refs.every(r => r.inputs[0].page)];
           });
         }""")
-        self.assertEqual({row[0] for row in checks}, {"commodities", "rates", "risk"})
+        self.assertEqual({row[0] for row in checks}, {"commodities", "rates", "risk", "inflation"})
         for domain, prefix, implied, labels, title, bp, dashed, linked in checks:
             self.assertTrue(linked, title)
             if prefix:
                 self.assertIn(prefix, title)
                 self.assertFalse(bp, title)
-                self.assertEqual(labels, [f"now · {prefix}{n}" for n in range(1, 13 if domain == "commodities" else 9)])
+                count = {"M+": 12, "VX": 8, "W#": 4, "M#": 6, "Q#": 6, "Y#": 6}[prefix]
+                self.assertEqual(labels, [f"now · {prefix}{n}" for n in range(1, count + 1)])
             elif implied:
                 self.assertEqual(dashed, 4)
             else:

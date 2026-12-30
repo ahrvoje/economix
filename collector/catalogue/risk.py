@@ -168,6 +168,10 @@ for _g, _what in {"WORLD": "portcalls export", "US": "import export", "CN": "imp
     for _w in _what.split():
         _add(f"ship.{_g.lower()}.{_w}", {"portcalls": "Port calls", "import": "Seaborne imports", "export": "Seaborne exports"}[_w], "ships per day" if _w == "portcalls" else "tonnes per day",
              "1d", "avg", G, _g, f"portwatch:country/{ {'WORLD': 'WLD', 'EU': '998'}.get(_g) or GEO[_g].iso3}/{_w}", note=_PW)
+for _key, _name in (("BDI", "Dry"), ("BCI", "Capesize"), ("BPI", "Panamax"), ("BSI", "Supramax")):
+    _add(f"ship.rate.{_key.lower()}", f"Baltic {_name} Index", "index points", "1d", "last", G, "WORLD", f"shikyo:{_key}", note="Baltic Exchange dry bulk freight")
+for _id, _name, _key in (("all", "all routes", "general"), ("med", "western Mediterranean", "mediterraneo-occidental"), ("asia", "Far East", "lejano-oriente")):
+    _add(f"ship.rate.vcfi.{_id}", f"Valencia Containerised Freight Index, {_name}", "index Jan 2018=1000", "1m", "last", G, "ES", f"valenciaport:{_key}")
 _add("ship.world.containers", "Container throughput of the world's ports (RWI/ISL)", "index 2015=100", "1m", "avg", G, "WORLD", "rwi:2", adj="SA")
 _add("ship.eu_north.containers", "Container throughput of the ports from Le Havre to Hamburg (RWI/ISL)", "index 2015=100", "1m", "avg", G, "EU", "rwi:5", adj="SA")
 _add("ship.sg.containers", "Container throughput of the port", "thousand TEU", "1m", "sum", G, "SG", "singstat:M651101/4", adj="NSA")
