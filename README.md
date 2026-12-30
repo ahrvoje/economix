@@ -7,7 +7,9 @@ Economy overview dashboard
 
 Open `index.html` from disk. Press **Ctrl+F** to search chart titles, series labels and table entries. Use **↑** and **↓** to choose a result. Press **Enter** or tap the result to fit that card on screen. **Esc** clears a focused search. Outside search, **Esc** restores the whole wall.
 
-Use the wheel or pinch with two fingers to zoom. The wall keeps the area under the pointer in view while it fits, then its group and card. Move both fingers together to pan during a pinch. A single finger can drag the zoomed wall.
+Use the wheel or pinch with two fingers to zoom. The wall keeps the area under the pointer in view while it fits, then its group and card. Drag with the mouse or move two fingers together to pan. You can pan and pinch at the same time.
+
+Slide one finger across a plot to track its values with the white line. Double-tap to restore the full wall. On touch-only devices the wall uses the space of the shortcut row. The shortcuts still work with a keyboard.
 
 **Page Up** and **Page Down** zoom in and out at the centre. The arrows pan by 15% of the view. Hold **Ctrl** to move by 75%.
 

@@ -1,7 +1,7 @@
 'use strict';
 /* The wall: places the cards, draws each one at its real pixel size, and handles zoom, pan, touch, dates, tooltip and blink. */
 economix.wall = (() => {
-  const C = economix.controller, { clamp } = economix.tools, NS = 'http://www.w3.org/2000/svg', PHONE = 700;
+  const C = economix.controller, { clamp } = economix.tools, NS = 'http://www.w3.org/2000/svg';
   const root = document.getElementById('wall'), stage = document.getElementById('stage'), tip = document.getElementById('tip'), cross = document.getElementById('cross');
   /* date: name of the snapshot on the wall, null = latest. own: the same for single cards. */
   const state = { context: economix.contexts[0], date: null, own: new Map(), selected: null, zoomed: false };
@@ -27,10 +27,11 @@ economix.wall = (() => {
     for (const c of economix.cards) sum[c.group] = (sum[c.group] ?? 0) + size(c);
     return economix.cards.map(c => ({ ...c, weight: (groups[c.group] ?? 1) * size(c) / sum[c.group] }));
   }
+  const phone = () => getComputedStyle(root).getPropertyValue('--phone') === '1';
   function arrange() {
     cancel();
     W = root.clientWidth; H = root.clientHeight;
-    rects = economix.layout(weights(), W, H, W < PHONE ? 1.15 : 1.6);
+    rects = economix.layout(weights(), W, H, phone() ? 1.15 : 1.6);
   }
   const nameOf = c => state.own.get(c.card.id) ?? state.date ?? latest;
 
@@ -108,7 +109,7 @@ economix.wall = (() => {
     for (const { card } of cards) {
       const r = rects.get(card.id);
       if (r && u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h)
-        return { px, py, u, v, boxes: [...r.parents, r], max: Math.max(now.z, fit(r) * (card.form === 'map' ? 6 : 1)) };
+        return { px, py, u, v, z: now.z, boxes: [...r.parents, r], max: Math.max(now.z, fit(r) * (card.form === 'map' ? 6 : 1)) };
     }
   }
   /* Keep the largest area that fits on each axis. As it grows past the edge,
@@ -117,18 +118,21 @@ economix.wall = (() => {
     if (!a) return;
     const z = clamp(target, 1, a.max);
     function keep(offset, length, pos, size) {
+      /* After a pan the next area may start partly outside. Bring it back
+         only as fast as the view grows or shrinks from this grip. */
+      const travel = length * Math.abs(z / a.z - 1), start = offset;
       for (const r of a.boxes) {
         const first = -r[pos] * z, last = length - (r[pos] + r[size]) * z;
-        if (first <= last) return clamp(offset, first, last);
-        offset = clamp(offset, last, first);
+        offset = clamp(offset, Math.min(first, last), Math.max(first, last));
+        if (first <= last) break;
       }
-      return offset;
+      return clamp(offset, start - travel, start + travel);
     }
     move(z, keep(a.px - a.u * z, W, 'x', 'w') + dx, keep(a.py - a.v * z, H, 'y', 'h') + dy);
   }
-  let focus, drag, pinch, contacts;
+  let focus, drag, pinch, contacts, lastTap;
   function cancel() {
-    focus = drag = pinch = null;
+    focus = drag = pinch = lastTap = null;
     contacts?.abort();
     contacts = null;
   }
@@ -157,12 +161,12 @@ economix.wall = (() => {
     zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016)), ...at(e));
   }, { passive: false });
 
-  function begin(p, tap) { drag = { ...now, p, tap }; }
-  function slide([x, y]) {
+  function slide([x, y], finger) {
     const dx = x - drag.p[0], dy = y - drag.p[1];
     if (drag.tap && Math.hypot(dx, dy) < 5) return;
     drag.tap = false;
-    if (drag.z > 1) move(drag.z, drag.x + dx, drag.y + dy);
+    if (finger) hover({ target: document.elementFromPoint(finger.clientX, finger.clientY) }, x, y);
+    else if (drag.z > 1) move(drag.z, drag.x + dx, drag.y + dy);
   }
   function tap(e) {
     const c = find(e.target);
@@ -172,9 +176,7 @@ economix.wall = (() => {
   root.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' || e.button !== 0) return;
     cancel();
-    begin(at(e), true);
-    drag.id = e.pointerId;
-    drag.target = e.target;
+    drag = { ...now, p: at(e), tap: true, id: e.pointerId, target: e.target };
     root.setPointerCapture(e.pointerId);
   });
   root.addEventListener('pointermove', e => {
@@ -191,36 +193,44 @@ economix.wall = (() => {
     if (drag?.id === e.pointerId) drag = null;
   });
   root.addEventListener('pointerleave', () => hide());
+  root.addEventListener('dblclick', () => { if (phone()) reset(); });
 
   /* Only live contacts can change scale. A redraw can detach the original
      SVG target, so listen on that target for the lifetime of the gesture. */
   function touch(e) {
     const t = [...e.touches].sort((a, b) => a.identifier - b.identifier);
     if (!t.length || e.type === 'touchcancel' || t.length > 2) {
-      if (e.type === 'touchend' && drag?.tap) tap(e.changedTouches[0]);
+      if (e.type === 'touchend' && drag?.tap) {
+        const finger = e.changedTouches[0], [x, y] = at(finger);
+        if (lastTap && e.timeStamp - lastTap.time < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 24) return reset();
+        cancel();
+        lastTap = { x, y, time: e.timeStamp };
+        return tap(finger);
+      }
+      hide();
       return cancel();
     }
     const p = at(t[0]);
     if (t.length === 1) {
       if (e.type !== 'touchmove' || drag?.touch !== t[0].identifier) {
-        begin(p, e.type === 'touchstart');
-        drag.touch = t[0].identifier;
+        if (timer) draw();
+        drag = { p, tap: e.type === 'touchstart', touch: t[0].identifier };
         pinch = null;
-      } else slide(p);
+      } else slide(p, t[0]);
       return;
     }
-    drag = null;
-    const q = at(t[1]), x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2, d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    drag = lastTap = null;
+    const q = at(t[1]), x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2, d = Math.max(16, Math.hypot(p[0] - q[0], p[1] - q[1]));
     if (e.type !== 'touchmove' || pinch?.a !== t[0].identifier || pinch.b !== t[1].identifier) {
-      pinch = { a: t[0].identifier, b: t[1].identifier, d: Math.max(d, 1), ...now, center: anchor(x, y) };
+      hide();
+      pinch = { a: t[0].identifier, b: t[1].identifier, d, center: anchor(x, y) };
     } else if (pinch.center) {
-      const dx = x - pinch.center.px, dy = y - pinch.center.py;
-      if (d === pinch.d) move(pinch.z, pinch.x + dx, pinch.y + dy);
-      else scale(pinch.center, pinch.z * d / pinch.d, dx, dy);
+      const a = pinch.center;
+      scale(a, a.z * d / pinch.d, x - a.px, y - a.py);
     }
   }
   root.addEventListener('touchstart', e => {
-    if (e.touches.length === 1) cancel();
+    if (e.touches.length === 1 && contacts) cancel();
     contacts ??= new AbortController();
     for (const type of ['touchmove', 'touchend', 'touchcancel'])
       e.target.addEventListener(type, touch, { signal: contacts.signal, passive: true });
@@ -231,7 +241,7 @@ economix.wall = (() => {
 
   /* ---------- tooltip ---------- */
 
-  const find = target => { const el = target.closest?.('section'); return cards.find(c => c.el === el); };
+  const find = target => { const el = target?.closest?.('section'); return cards.find(c => c.el === el); };
   const hide = () => { tip.hidden = cross.hidden = true; };
   function hover(e, px, py) {
     const c = find(e.target), l = c && parseFloat(c.el.style.left), t = c && parseFloat(c.el.style.top), info = c?.hover?.(px - l, py - t, e.target);

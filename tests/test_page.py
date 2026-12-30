@@ -216,6 +216,21 @@ class Page(unittest.TestCase):
               return [b.scrollWidth - b.clientWidth, b.scrollHeight - b.clientHeight]; }""")
             with self.subTest(width=w):
                 self.assertLessEqual(max(margin), 1)
+                self.assertTrue(p.is_visible("#bar nav"))
+
+    def test_touch_shortcuts(self):
+        """Only the input devices determine whether the shortcut row takes space."""
+        p = self.open("phone")
+        for w, h in ((390, 844), (844, 390), (980, 780), (1440, 900)):
+            p.set_viewport_size({"width": w, "height": h})
+            with self.subTest(width=w):
+                self.assertFalse(p.is_visible("#bar nav"))
+                self.assertTrue(p.is_visible("#bar input"))
+                self.assertLessEqual(p.locator("#bar").bounding_box()["height"], 42 if w == 390 else 23)
+                self.assertEqual(p.evaluate("wall.getBoundingClientRect().bottom"), p.locator("#bar").bounding_box()["y"])
+        p.keyboard.press("2")
+        self.assertEqual(p.evaluate(STATE)["context"], "2")
+        self.assertFalse(p.is_visible("#bar nav"))
 
     def test_natural_scale(self):
         """Each plot has the natural interval of its data: the longest one of its lines. Quarterly data beside shorter intervals is monthly."""
@@ -356,6 +371,41 @@ class Page(unittest.TestCase):
         self.assertEqual(result[0][:10], [])
         self.assertEqual(result[1], ["calendar", "curve", "events", "line", "quotes", "range", "table"])
 
+    def test_table_time_alignment(self):
+        """A missing start, wider label and extra estimate must not shift a shared observation."""
+        p = self.open()
+        positions = p.evaluate("""() => {
+            const E = economix, v = E.wall.view({}), l = v.line('test.value');
+            const t = l.t.at(-1) + 31 * 864e5;
+            const short = {...l, v:l.v.map((n,i)=>i<25?null:n), lastText:'12345.6789',
+                est:[{p:new Date(t).toISOString().slice(0,10),t,v:105,text:'105'}]};
+            const card = {title:'TEST dates', rows:[['One','a'],['Two','b']], cols:[['Test','{}']]};
+            const out = E.forms.table(card, {first:([id])=>id==='a'?l:short}, 400, 110);
+            const box = document.createElement('div');
+            box.innerHTML = '<svg>'+out.svg+'</svg>';
+            return [...box.querySelectorAll('path.line:not(.guess)')].map(path=>{
+                const [x,y] = path.getAttribute('d').split(' ').at(-20).split(',').map(Number);
+                const hit = out.hover(x,y);
+                return [x,hit.x,hit.title.split(' · ').at(-1)];
+            });
+        }""")
+        self.assertEqual(len(positions), 2)
+        self.assertEqual(positions[0], positions[1])
+
+    def test_extreme_values_fit(self):
+        p = self.open()
+        bounds = p.evaluate("""() => {
+            const E = economix, l = E.wall.view({}).line('test.value','1m');
+            const v = [...l.v]; v[15] = -100; v[55] = 300;
+            const out = E.forms.line({title:'TEST peaks',lines:[]}, {group:()=>[{...l,v}],next:()=>null}, 530, 350);
+            const box = document.createElement('div');
+            box.innerHTML = '<svg>'+out.svg+'</svg>';
+            const ys = box.querySelector('path.line').getAttribute('d').split(' ').map(pt=>+pt.split(',')[1]);
+            const hit = out.hover(200);
+            return [Math.min(...ys)-hit.y,hit.y+hit.h-Math.max(...ys)];
+        }""")
+        self.assertGreater(min(bounds), 0)
+
     def test_register_and_windows(self):
         p = self.open()
         issues = p.evaluate("""() => {
@@ -453,7 +503,7 @@ class Page(unittest.TestCase):
             self.assertEqual([(c["id"], c["x"], c["y"], c["w"]) for c in p.evaluate(CARDS)], [(c["id"], c["x"], c["y"], c["w"]) for c in before])
 
     def test_pinch(self):
-        """Two fingers zoom at the point between them, and one finger moves the zoomed wall."""
+        """Two fingers zoom and pan. One finger cannot move the wall."""
         p = self.open("tablet")
         cdp = p.context.new_cdp_session(p)
 
@@ -478,11 +528,42 @@ class Page(unittest.TestCase):
         self.assertAlmostEqual(card.bounding_box()["x"], x + 30, delta=2)
         touch("touchStart", (400, 300)), touch("touchMove", (440, 320)), touch("touchMove", (460, 330)), touch("touchEnd")
         p.wait_for_timeout(250)
-        self.assertAlmostEqual(card.bounding_box()["x"], x + 90, delta=2)
+        self.assertAlmostEqual(card.bounding_box()["x"], x + 30, delta=2)
         self.assertAlmostEqual(card.bounding_box()["width"], b[2], delta=1)
 
+    def test_phone_tracking_and_reset(self):
+        p = self.open("phone")
+        p.evaluate("economix.wall.locate(economix.cards.find(c=>c.id==='test_known'))")
+        r = p.locator("section.chosen").bounding_box()
+        y = r["y"] + r["height"] / 2
+        cdp = p.context.new_cdp_session(p)
+
+        def finger(kind, x):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if x is None else [{"x": x, "y": y}]})
+
+        finger("touchStart", 50)
+        finger("touchMove", 100)
+        p.wait_for_selector("#cross:visible", timeout=2000)
+        x = p.locator("#cross").bounding_box()["x"]
+        finger("touchMove", 200)
+        p.wait_for_function("x=>cross.getBoundingClientRect().x > x", arg=x, timeout=2000)
+        self.assertAlmostEqual(p.locator("#cross").bounding_box()["x"] - x, 100, delta=5)
+        finger("touchEnd", None)
+        self.assertEqual(p.locator("section.chosen").bounding_box(), r)
+        p.touchscreen.tap(100, y)
+        self.assertTrue(p.evaluate(STATE)["zoomed"])
+        p.touchscreen.tap(105, y)
+        self.assertFalse(p.evaluate(STATE)["zoomed"])
+        p.set_viewport_size({"width": 844, "height": 390})
+        self.assertFalse(p.is_visible("#bar nav"))
+        p.wait_for_function("() => [...document.querySelectorAll('.frame')].some(e=>e.getBoundingClientRect().right > 390)")
+        p.keyboard.press("PageUp")
+        self.assertTrue(p.evaluate(STATE)["zoomed"])
+        p.mouse.dblclick(150, 300)
+        self.assertFalse(p.evaluate(STATE)["zoomed"])
+
     def test_live_touches(self):
-        """A simultaneous pan and pinch, then a missed release, cancellation and a new drag."""
+        """A missed release, cancellation or new grip must not cause a zoom or pan jump."""
         p = self.open("phone")
         def touch(kind, *points):
             return p.evaluate("""([type,points]) => {
@@ -500,12 +581,28 @@ class Page(unittest.TestCase):
         touch("touchmove", (4, 150, 390))
         d = touch("touchmove", (4, 180, 400))
         self.assertAlmostEqual(d[2], c[2], delta=1)
-        self.assertAlmostEqual(d[0] - c[0], 30, delta=1)
+        self.assertAlmostEqual(d[0], c[0], delta=1)
         touch("touchcancel")
         touch("touchstart", (8, 80, 320))
         e = touch("touchmove", (8, 20, 320))
         self.assertAlmostEqual(e[2], c[2], delta=1)
-        self.assertAlmostEqual(e[0] - d[0], -60, delta=1)
+        self.assertAlmostEqual(e[0], d[0], delta=1)
+        touch("touchcancel")
+        for y in (65, 360, 720):
+            start = touch("touchstart", (9, 10, y), (10, 130, y))
+            pan = touch("touchmove", (9, 20, y), (10, 140, y))
+            self.assertAlmostEqual(pan[0] - start[0], 10, delta=1)
+            zoom = touch("touchmove", (9, 20, y), (10, 141, y))
+            self.assertLess(abs(zoom[0] - pan[0]), 12)
+            self.assertLess(abs(zoom[1] - pan[1]), 20)
+            touch("touchend", (10, 141, y))
+            replaced = touch("touchstart", (10, 141, y), (11, 350, y))
+            for before, after in zip(zoom, replaced):
+                self.assertAlmostEqual(before, after, delta=1)
+            reverse = touch("touchmove", (10, 141, y), (11, 349, y))
+            self.assertLess(abs(reverse[0] - replaced[0]), 8)
+            self.assertLess(abs(reverse[1] - replaced[1]), 12)
+            touch("touchend")
 
     def test_zoom_bounds(self):
         """A domain and then its block and card stay inside the wall on each axis that fits."""

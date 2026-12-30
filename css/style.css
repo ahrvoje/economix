@@ -80,6 +80,7 @@ h1 { font-size: 16px; font-weight: 700; }
   #finder { width: 45vw; }
   #legend { order: 1; flex-basis: 100%; }
 }
+@media (width < 700px), (pointer: coarse) and (height < 500px) { :root { --phone: 1; } }
 #wall { position: fixed; inset: var(--title) 0 var(--bar) 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; contain: strict; }
 #stage { position: absolute; inset: 0; transform-origin: 0 0; }
 section { position: absolute; overflow: hidden; border: solid color-mix(in srgb, var(--off) 42%, transparent); border-width: 0 1px 1px 0; contain: strict; }
@@ -135,7 +136,7 @@ text { fill: var(--text); font-family: var(--font); font-stretch: 82%; font-vari
 #bar button.on kbd { color: var(--back); }
 #bar button:disabled { opacity: .38; cursor: default; }
 #bar .feeds { color: var(--c); overflow: hidden; text-overflow: ellipsis; }
-#bar .dates { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+#bar .dates { display: flex; align-items: center; margin-left: auto; min-width: 0; max-width: 100%; }
 #bar .dates > :is(button, input, select) { flex: none; }
 #bar .what { max-width: 200px; overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }
 #bar .new { background: var(--past); color: var(--back); opacity: 1; }
@@ -150,7 +151,6 @@ text { fill: var(--text); font-family: var(--font); font-stretch: 82%; font-vari
   #bar nav button { height: 24px; padding: 0 4px; }
   #bar .copy, #bar .feeds { font-size: 9.5px; }
   #bar .feeds { flex: 1 1 118px; }
-  #bar .dates { margin-left: auto; }
   #bar .dates > * { height: 19px; font-size: 10.5px; padding: 0 2px; }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
@@ -160,4 +160,9 @@ text { fill: var(--text); font-family: var(--font); font-stretch: 82%; font-vari
   :root { --bar: 86px; }
   #bar nav { display: grid; grid-template-columns: repeat(11, auto); }
   #bar nav button { padding: 0 1px; font-size: clamp(9px, 2.7vw, 12px); justify-content: center; height: 21px; }
+}
+@media (pointer: coarse) and (hover: none) and (not (any-pointer: fine)) {
+  #bar nav { display: none; }
+  :root { --bar: 23px; }
+  @media (max-width: 760px) { :root { --bar: 42px; } }
 }

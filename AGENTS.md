@@ -96,7 +96,8 @@ The reader is a finance professional who looks at the wall many times each day. 
 - **[A]** The trios and the commodities each form a block with fixed columns, so that the plots of one subject are exactly above each other. All other groups divide their area freely.
 - **[A]** If the four series have different units, as currencies do, the lines show the change in % since the start of the plot. The real values stand at the ends of the lines.
 - **[A]** A plot has no legend. The name, the last value, the next estimate and the change of each line stand at its end, with as much detail as fits. The full details are in the tooltip and at level 3.
-- **[A]** If one extreme period would press all other values into a flat line, such as spring 2020 in a plot of growth, the axis follows the normal values. The line leaves the plot there, and the tooltip shows the true value.
+- Include all values in the vertical range of a plot, including extreme observations and visible estimates.
+- Align the time axis down each column of plots. The same date has the same horizontal position in every row.
 
 ### Visual style
 
@@ -150,6 +151,8 @@ The wall works like a large map viewer:
 
 - When zoomed out, all cards fit on the screen and the page is static. It does not scroll or pan. This is also true on mobile.
 - The mouse wheel zooms the entire wall at the pointer position. On touch screens, a pinch does the same.
+- Keep the area under the pointer in view while it fits, then its group and card. Reposition it smoothly, even when the fingers move to start a new gesture.
+- On touch screens, slide one finger to track plot values. Use two fingers to pan and pinch. Double-tap to reset the zoom.
 - Panning is possible only when the wall is zoomed in.
 - `Esc` resets the zoom.
 - **[A]** The status bar stays fixed and does not zoom.
@@ -207,7 +210,7 @@ A bar at the bottom of the page shows:
 - **[A]** `Esc`, to reset the zoom. It is also clickable.
 - **[A]** The wall date and its control, and a sign when a new update exists.
 
-The status bar lists all shortcuts. **[A]** Each shortcut has a short label, for example `1 macro`, and the active context is highlighted. If the space is small, as on mobile, show only the keys.
+Hide the shortcut row on phones at any screen width. Use its space for the wall. **[A]** Use touch input without hover or a fine pointer as the signal to hide the row. Otherwise list all shortcuts with short labels, for example `1 macro`, and highlight the active context. If space is limited, show only the keys.
 
 ## 4. Contexts
 
@@ -392,7 +395,7 @@ The collector uses `requests`, `openpyxl`, `xlrd`, `pandas` and `pypdf`. On Wind
 Before you say that a page change is complete, open it from disk (`file://`) in a real browser and check it:
 
 - All contexts show the same set of cards.
-- The status bar lists all shortcuts. A key and a click on its entry give the same result.
+- The shortcut row stays hidden on touch-only devices and visible in a narrow desktop window. A key and a click on its entry give the same result.
 - Each plot uses the natural interval of its data: daily, weekly, monthly, quarterly and yearly data all work.
 - Cards fill the area, with no overlap and no clipped text, at desktop, tablet and mobile sizes.
 - When zoomed out, all cards are on the screen and the page does not scroll or pan.

@@ -51,24 +51,45 @@ economix.forms = (() => {
     if (name && text && h >= size * 2.3) s += T(w / 2, h / 2 + size, text, size, 'ink b', 'middle');
     return s;
   }
-  /* Keep the same coordinates for drawing and tracing each inset chart. */
+  const known = l => l.y ?? l.v, firstPoint = l => l.t[known(l).findIndex(Number.isFinite)];
+  const medianStart = lines => lines.map(firstPoint).sort((a, b) => a - b)[(lines.length - 1) >> 1];
+  /* History windows reserve at most one quarter for estimates. The detail panel keeps the entire forecast. */
+  const forecasts = (l, tiny) => tiny ? [] : l.until ? l.est.filter(e => e.t <= l.until + 92 * DAY) : l.est;
+
+  /* Lay out each column once, after all value labels have taken their space.
+     The chart and the pointer use the same time axis. */
   function insets() {
     const plots = [];
     return {
-      draw(l, x, y, w, h, options) {
-        const p = plot([l], x, y, w, h, options);
-        if (p.svg) plots.push({ x, y, w, h, at: p.at, l });
-        return p.svg;
+      add(l, x, y, w, h, options) {
+        if (!l.missing && known(l).some(Number.isFinite)) plots.push({ l, x, y, w, h, ...options });
       },
-      hover(fallback) {
-        return (px, py) => {
-          const p = plots.find(a => px >= a.x && px <= a.x + a.w && py >= a.y && py <= a.y + a.h);
+      finish(svg, fallback, overlay = '') {
+        for (const column of Map.groupBy(plots, p => p.x).values()) {
+          const lines = column.map(p => p.l), w = Math.min(...column.map(p => p.w));
+          /* A slower series must not compress all the others. Keep at least
+             the last two observations of each row, even if it ended early. */
+          const from = Math.min(medianStart(lines), ...lines.map(l => {
+            const prev = known(l).findLastIndex((v, i) => i < l.i && v != null);
+            return l.from ?? l.t[prev < 0 ? l.i : prev];
+          }));
+          const until = Math.max(...column.flatMap(({ l, tiny }) => [l.until ?? l.t[l.i], ...forecasts(l, tiny).map(e => e.t)]));
+          const slot = column.some(p => p.bars) ? w / Math.max(12, ...lines.map(l => l.t.length + l.est.length)) : 0;
+          for (const p of column) {
+            const chart = plot([p.l], p.x, p.y, w, p.h, { ...p, from, until, slot });
+            svg += chart.svg;
+            if (chart.svg) { p.at = chart.at; p.w = w; }
+          }
+        }
+        const hover = (px, py) => {
+          const p = plots.find(a => a.at && px >= a.x && px <= a.x + a.w && py >= a.y && py <= a.y + a.h);
           const base = fallback(px, py);
           if (!p) return base;
           const hit = p.at(px);
           return { ...hit, title: [base?.title, hit.title].filter(Boolean).join(' · '),
             rows: [...hit.rows, { state: 'off', value: p.l.scale, label: [unit(p.l), p.l.source].filter(Boolean).join(' · ') }] };
         };
+        return { svg: svg + overlay, hover };
       }
     };
   }
@@ -83,14 +104,13 @@ economix.forms = (() => {
       const opacity = c.stale ? 0.7 : c.score == null ? 0.25 : (0.4 + 0.6 * Math.abs(c.score)).toFixed(2);
       const rect = R(px, py, cw - gap, ch - gap, `fill="${C.paint(c.stale ? null : c.score)}" fill-opacity="${opacity}" ${c.spec ? `data-k="${esc(c.spec)}" data-v="${esc(c.lastText)}"` : ''}`);
       const trend = c.trend ?? c;
-      const line = trend.v && !trend.missing && trend.prev != null ? traces.draw(trend, px, py, cw - gap, ch - gap, { tiny: true }) : '';
-      return rect + line + (c.conflict ? `<path class="conflict" d="M${f1(px)},${f1(py + ch - gap)}l${f1(cw - gap)},${f1(gap - ch)}"/>` : '');
+      if (trend.v && trend.prev != null) traces.add(trend, px, py, cw - gap, ch - gap, { tiny: true });
+      return rect + (c.conflict ? `<path class="conflict" d="M${f1(px)},${f1(py + ch - gap)}l${f1(cw - gap)},${f1(gap - ch)}"/>` : '');
     }).join('');
-    const hover = traces.hover((px, py) => {
+    return traces.finish(heading + svg, (px, py) => {
       const col = Math.floor((px - x) / cw), row = Math.floor((py - y) / ch), i = down ? col * rows + row : row * cols + col;
       return col < 0 || row < 0 || !cells[i] ? null : fallback(cells[i], i);
-    });
-    return { svg: heading + svg + (top ? '' : over(card, w, h)), hover };
+    }, top ? '' : over(card, w, h));
   }
 
   /* ---------- time plot ---------- */
@@ -140,30 +160,25 @@ economix.forms = (() => {
   }
 
   /* Lines (or bars) in a rectangle -> {svg, at(px)}. Each line brings the class of its colour. axes: with scales. named: with tags at the ends of the lines. */
-  function plot(lines, x, y, w, h, { axes = 0, bars = false, named = 0, tiny = false } = {}) {
-    const known = l => l.y ?? l.v, ok = lines.filter(l => !l.missing && known(l).some(Number.isFinite));
+  function plot(lines, x, y, w, h, { axes = 0, bars = false, named = 0, tiny = false, from, until, slot } = {}) {
+    const ok = lines.filter(l => !l.missing && known(l).some(Number.isFinite));
     if (!ok.length || w < (tiny ? 5 : 8) || h < (tiny ? 3 : 5)) return { svg: '', at: () => null };
     const size = clamp(h / 14, 8, 11), bottom = axes ? size + 3 : 0, ph = tiny ? h : Math.max(4, h - bottom), ends = named ? tags(lines, named, w, h - (axes ? 2 : 0)) : { w: 0 }, pw = Math.max(4, w - ends.w - (ends.w ? 3 : 0));
     /* The window starts where at least half of the lines have data. Estimates extend it to the right. */
-    const lead = ok.reduce((a, b) => C.SCALES.indexOf(b.scale) < C.SCALES.indexOf(a.scale) ? b : a), first = l => l.t[known(l).findIndex(v => v != null)];
-    const t0 = lead.from ?? Math.max(lead.t[0], ok.map(first).sort((a, b) => a - b)[ok.length - 1 >> 1]), last = lead.until ?? Math.max(...ok.map(l => l.t[l.i]));
-    /* History windows reserve at most one quarter for estimates. The detail panel keeps the entire forecast. */
-    const forecasts = l => tiny ? [] : l.until ? l.est.filter(e => e.t <= l.until + 92 * DAY) : l.est;
-    const sets = ok.map(l => ({ l, pts: known(l).map((v, i) => [l.t[i], v, i]).filter(([t, v]) => v != null && t >= t0 - 1), est: forecasts(l).map(e => [e.t, e.y ?? e.v, e]) })).filter(s => s.pts.length);
+    const lead = ok.reduce((a, b) => C.SCALES.indexOf(b.scale) < C.SCALES.indexOf(a.scale) ? b : a);
+    const t0 = from ?? lead.from ?? Math.max(lead.t[0], medianStart(ok)), last = lead.until ?? Math.max(...ok.map(l => l.t[l.i]));
+    const sets = ok.map(l => ({ l, pts: known(l).map((v, i) => [l.t[i], v, i]).filter(([t, v]) => v != null && t >= t0 - 1), est: forecasts(l, tiny).map(e => [e.t, e.y ?? e.v, e]) })).filter(s => s.pts.length);
     if (!sets.length) return { svg: '', at: () => null };
-    const t1 = Math.max(last, ...sets.flatMap(s => s.est.map(e => e[0])));
-    /* The axis follows the normal values: one extreme period must not press all others into a flat line. The latest points and the estimates are always inside. */
-    const all = sets.flatMap(s => s.pts.map(p => p[1])).sort((a, b) => a - b), q = f => all[Math.round((all.length - 1) * f)], near = sets.flatMap(s => [...s.pts.slice(-Math.max(3, s.pts.length >> 3)), ...s.est].map(p => p[1]));
-    let lo = Math.min(all[0], ...near), hi = Math.max(all.at(-1), ...near);
-    const usual = q(0.9) - q(0.1), a = Math.min(Math.max(lo, q(0.1) - usual), ...near), b = Math.max(Math.min(hi, q(0.9) + usual), ...near), clip = all.length > 30 && !/^1[dw]$/.test(lead.scale) && hi - lo > 1.35 * (b - a);
-    if (clip && !tiny) { lo = a; hi = b; }
+    const t1 = until ?? Math.max(last, ...sets.flatMap(s => s.est.map(e => e[0])));
+    const all = sets.flatMap(s => [...s.pts, ...s.est].map(p => p[1]));
+    let lo = Math.min(...all), hi = Math.max(...all);
     if (bars) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
     const goal = tiny || ok[0].y ? null : ok[0].rule.target, span = hi - lo || Math.abs(hi) || 1;
     if (goal != null && goal < hi + span * 0.25 && goal > lo - span * 0.25) { lo = Math.min(lo, goal); hi = Math.max(hi, goal); }
     const pad = (hi - lo || Math.abs(hi) * 0.1 || 1) * (tiny ? 0.16 : 0.04);
     if (!(bars && lo === 0)) lo -= pad;
     if (!(bars && hi === 0 && lo < 0)) hi += pad;
-    const slot = pw / Math.max(12, sets[0].pts.length + sets[0].est.length), inset = bars ? slot / 2 : tiny ? 0.7 : 1.5;
+    const inset = slot ? slot / 2 : tiny ? 0.7 : 1.5;
     const X = t => x + inset + (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5) * (pw - 2 * inset), Y = v => y + (hi - v) / (hi - lo) * ph;
     let s = '', over = '';
     if (axes) {
@@ -200,16 +215,8 @@ economix.forms = (() => {
         g += `<circle class="dot" cx="${f1(X(end[0]))}" cy="${f1(Y(end[1]))}" r="${f1(thick * 1.25)}"/>`;
       }
       g += '</g>';
-      if (clip) for (let i = 0; i < pts.length; i++) {                    // a small arrow at the edge, where a line leaves the plot
-        const out = v => v > hi ? 1 : v < lo ? -1 : 0, side = out(pts[i][1]);
-        if (!side) continue;
-        let top = i;
-        while (i + 1 < pts.length && out(pts[i + 1][1]) === side) if ((pts[++i][1] - pts[top][1]) * side > 0) top = i;
-        const px = clamp(X(pts[top][0]), x + 3, x + pw - 3), py = side > 0 ? y : y + ph;
-        over += `<g class="${l.cls}"><path class="dot" d="M${f1(px - 3)},${f1(py + side * 5)}h6l-3,${-side * 5}z"/></g>`;
-      }
     }
-    s += (clip || bars ? `<svg x="${f1(x)}" y="${f1(y)}" width="${f1(pw)}" height="${f1(ph)}" viewBox="${f1(x)} ${f1(y)} ${f1(pw)} ${f1(ph)}">${g}</svg>` : g) + over;
+    s += (bars ? `<svg x="${f1(x)}" y="${f1(y)}" width="${f1(pw)}" height="${f1(ph)}" viewBox="${f1(x)} ${f1(y)} ${f1(pw)} ${f1(ph)}">${g}</svg>` : g) + over;
     if (named) s += ends.draw(x + pw + 3, y, h - (axes ? 2 : 0), l => ok.includes(l) ? Y(known(l)[l.i]) : Infinity);
     /* values at a pointer position, for the tooltip */
     const LEN = { '1d': 4, '1w': 7, '1m': 31, '1q': 92, '1y': 366 };
@@ -321,11 +328,11 @@ economix.forms = (() => {
       s += '</g>';
       if (!l.missing && full && spark > 26) {
         const series = dual ? view.horizons(l) : [l];
-        series.forEach((a, j) => { s += traces.draw({ ...a, cls: l.state }, x + left - 3 + j * (half + 8), y + 1.5, dual ? half : spark, rh - 3); });
+        series.forEach((a, j) => { traces.add({ ...a, cls: l.state }, x + left - 3 + j * (half + 8), y + 1.5, dual ? half : spark, rh - 3); });
       }
     });
     const cell = (px, py) => py < top ? null : tip(L[Math.floor(px / cw) * rows + Math.floor((py - top) / rh)]);
-    return { svg: s, hover: traces.hover(cell) };
+    return traces.finish(s, cell);
   }
   /* Name over a mosaic, if there is room */
   const over = (card, w, h) => { const size = clamp(Math.min(h * 0.4, w / 5), 6, 9), t = fit(names(card).reverse(), w - 4, size, true); return t && h > 12 ? R(1, 1, width(t, size, true) + 3, size + 2, 'class="cover"') + T(2.5, size + 0.5, t, size, 'b') : ''; };
@@ -369,7 +376,7 @@ economix.forms = (() => {
     shown.forEach((g, i) => {
       const bx = Math.floor(i / rows) * bw, y = top + hs + 2 + i % rows * rh, by = y + rh / 2 + fs * 0.36;
       s += T(bx + 3, by, label(g), fs);
-      if (history) s += traces.draw(own(priceLine(g, view, card.years)), bx + lw, y + 1, history - 5, rh - 2);
+      if (history) traces.add(own(priceLine(g, view, card.years)), bx + lw, y + 1, history - 5, rh - 2);
       cols.forEach((j, c) => {
         const l = g.cells[j];
         const x = bx + first + c * cw, text = l.missing ? '' : fit([C.withEstimate(l), l.lastText, l.lastText.replace('%', '')], cw - 3, fs);
@@ -379,7 +386,7 @@ economix.forms = (() => {
         const sub = fit([years || (history && !c && rh >= 22 && l.unit)], cw - 3, hs);
         const space = cw - Math.max(width(text, fs), width(sub, hs));
         const spark = !history && !l.missing && rh > 17 && space > 60 && l.scale !== 'date';
-        if (spark) s += traces.draw({ ...own(l), label: l.name, est: l.est.slice(0, 1) }, x + 3, y + 2.5, space - 14, rh - 5);
+        if (spark) traces.add({ ...own(l), label: l.name, est: l.est.slice(0, 1) }, x + 3, y + 2.5, space - 14, rh - 5);
         if (text) {
           const dy = sub ? Math.min(6, rh * 0.23) : 0, tx = spark ? x + cw - 5 : x + cw / 2 - 0.5, anchor = spark ? 'end' : 'middle';
           s += T(tx, by - dy, text, sub ? Math.min(fs, rh * 0.5) : fs, l.stale ? 'dim' : '', anchor, l.spec);
@@ -393,7 +400,7 @@ economix.forms = (() => {
       return !g ? null : l ? { title: `${g.label.split('|')[0]}: ${l.label}`, rows: [{ state: l.state, value: C.withEstimate(l), label: l.missing ? 'no data' : [l.name, l.tag].filter(Boolean).join(' ') }, ...(l.missing ? [] : [{ state: l.state, value: l.stepText, label: `${stamp(l)} · ${l.source}` }]), ...(l.est?.[0] ? [{ state: 'off', value: `(${l.est[0].text})`, label: `${period(l.est[0].p)} ${estimate(l.est[0])}` }] : [])] }
         : { title: g.label.split('|')[0], rows: g.cells.map(c => ({ state: c.state, value: C.withEstimate(c), label: c.label })) };
     };
-    return { svg: s, hover: traces.hover(at) };
+    return traces.finish(s, at);
   }
 
   /* ---------- curve: value by maturity, for one economy at four dates or for up to four economies ---------- */
@@ -540,13 +547,13 @@ economix.forms = (() => {
       const l = cw >= 320 && e.spec && view.line(e.spec), room = r - all - cx - 70;
       const spark = l && !l.missing && room >= 45 ? Math.min(cw * 0.2, room, 150) : 0;
       s += T(cx, by, cut(e.name, r - all - spark - cx - 4, fs), fs, e.importance >= 3 ? 'b' : e.importance === 1 ? 'dim' : '');
-      if (spark) s += traces.draw(lead(l), r - all - spark, y + 1.5, spark - 4, rh - 3);
+      if (spark) traces.add(lead(l), r - all - spark, y + 1.5, spark - 4, rh - 3);
       cells(e).forEach(([v, cls, field], c) => {
         const x = r - wide.slice(c + 1).reduce((a, b) => a + b, 0);
         s += `<g class="${e.state}">${T(x, by, v, fs, cls, 'end', e.id + e.time + field)}</g>`;
       });
     });
-    return { svg: s, hover: traces.hover((px, py) => py < top ? null : tip(E[Math.floor(px / cw) * per + Math.floor((py - top) / rh)])) };
+    return traces.finish(s, (px, py) => py < top ? null : tip(E[Math.floor(px / cw) * per + Math.floor((py - top) / rh)]));
   }
   /* The colour of an economy in the plots of events: the same as in the plots of the main economies */
   const lead = l => ({ ...l, cls: { us: 's1', ea: 's2', eu: 's2', gb: 's3', jp: 's4' }[l.geo] ?? 'text' });
@@ -571,13 +578,13 @@ economix.forms = (() => {
       const right = [result(e), e.text.consensus && `(${e.text.consensus})`].filter(Boolean).join(' ') || (l.missing || e.past ? '' : C.withEstimate(l)), rw = width(right, fs, true);
       s += `<path class="grid" d="M${f1(x)},${f1(y)}h${f1(cw)}M${f1(x)},${f1(y)}v${f1(ch)}"/>` + T(x + 3, y + fs, cut(`${e.geo} ${e.name}`, iw, fs), fs, 'b');
       s += T(x + 3, y + fs * 2.1, fit([when(e), `${t.day} ${t.month}`], iw - rw - 4, fs * 0.9), fs * 0.9, 'dim') + `<g class="${e.past ? e.state : l.state}">${T(x + cw - 4, y + fs * 2.1, right, fs, 'v b', 'end', e.id + e.time)}</g>`;
-      if (!l.missing) s += traces.draw(lead(l), x + 3, y + fs * 2.4, iw, ch - fs * 2.4 - 3, { axes: ch > 84 && cw > 130 ? 1 : 0, bars: /chg|diff/.test(l.show) });
+      if (!l.missing) traces.add(lead(l), x + 3, y + fs * 2.4, iw, ch - fs * 2.4 - 3, { axes: ch > 84 && cw > 130 ? 1 : 0, bars: /chg|diff/.test(l.show) });
     });
     const at = (px, py) => {
       const row = Math.floor((py - top) / ch), e = list[Math.floor(px / cw) * rows + row];
       return row >= 0 && row < rows && e ? tip(e) : null;
     };
-    return { svg: s, hover: traces.hover(at) };
+    return traces.finish(s, at);
   }
   function news(card, view, w, h) {
     const n = level(w, h), size = clamp(Math.min(h / 12, w / 26), 8, 13), top = size + 4, rh = clamp(size * 1.22, 10, 16), fs = rh * 0.76, N = view.news();
