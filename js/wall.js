@@ -104,12 +104,12 @@ economix.wall = (() => {
     timer ??= setTimeout(draw, 90);
   }
   const fit = r => Math.min(W / r.w, H / r.h);
-  function anchor(px, py) {
+  function anchor(px, py, free = phone()) {
     const u = (px - now.x) / now.z, v = (py - now.y) / now.z;
     for (const { card } of cards) {
       const r = rects.get(card.id);
       if (r && u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h)
-        return { px, py, u, v, z: now.z, boxes: [...r.parents, r], max: Math.max(now.z, fit(r) * (card.form === 'map' ? 6 : 1)) };
+        return { px, py, u, v, z: now.z, boxes: [...r.parents, r], max: free ? Infinity : Math.max(now.z, fit(r) * (card.form === 'map' ? 6 : 1)) };
     }
   }
   /* Keep the largest area that fits on each axis. As it grows past the edge,
@@ -165,13 +165,13 @@ economix.wall = (() => {
     const dx = x - drag.p[0], dy = y - drag.p[1];
     if (drag.tap && Math.hypot(dx, dy) < 5) return;
     drag.tap = false;
-    if (finger) hover({ target: document.elementFromPoint(finger.clientX, finger.clientY) }, x, y);
+    if (finger) hover(document.elementFromPoint(finger.clientX, finger.clientY), x, y, true);
     else if (drag.z > 1) move(drag.z, drag.x + dx, drag.y + dy);
   }
-  function tap(e) {
+  function tap(e, finger = false) {
     const c = find(e.target);
     select(c && c !== state.selected ? c : null);
-    hover(e, ...at(e));
+    hover(e.target, ...at(e), finger);
   }
   root.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' || e.button !== 0) return;
@@ -182,7 +182,7 @@ economix.wall = (() => {
   root.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch') return;
     if (drag?.id === e.pointerId) slide(at(e));
-    else hover(e, ...at(e));
+    else hover(e.target, ...at(e));
   });
   root.addEventListener('pointerup', e => {
     if (drag?.id !== e.pointerId) return;
@@ -205,15 +205,15 @@ economix.wall = (() => {
         if (lastTap && e.timeStamp - lastTap.time < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 24) return reset();
         cancel();
         lastTap = { x, y, time: e.timeStamp };
-        return tap(finger);
+        return tap(finger, true);
       }
       hide();
       return cancel();
     }
     const p = at(t[0]);
     if (t.length === 1) {
+      if (timer && e.type !== 'touchend') draw();
       if (e.type !== 'touchmove' || drag?.touch !== t[0].identifier) {
-        if (timer) draw();
         drag = { p, tap: e.type === 'touchstart', touch: t[0].identifier };
         pinch = null;
       } else slide(p, t[0]);
@@ -223,7 +223,7 @@ economix.wall = (() => {
     const q = at(t[1]), x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2, d = Math.max(16, Math.hypot(p[0] - q[0], p[1] - q[1]));
     if (e.type !== 'touchmove' || pinch?.a !== t[0].identifier || pinch.b !== t[1].identifier) {
       hide();
-      pinch = { a: t[0].identifier, b: t[1].identifier, d, center: anchor(x, y) };
+      pinch = { a: t[0].identifier, b: t[1].identifier, d, center: anchor(x, y, true) };
     } else if (pinch.center) {
       const a = pinch.center;
       scale(a, a.z * d / pinch.d, x - a.px, y - a.py);
@@ -243,8 +243,8 @@ economix.wall = (() => {
 
   const find = target => { const el = target?.closest?.('section'); return cards.find(c => c.el === el); };
   const hide = () => { tip.hidden = cross.hidden = true; };
-  function hover(e, px, py) {
-    const c = find(e.target), l = c && parseFloat(c.el.style.left), t = c && parseFloat(c.el.style.top), info = c?.hover?.(px - l, py - t, e.target);
+  function hover(target, px, py, finger = false) {
+    const c = find(target), l = c && parseFloat(c.el.style.left), t = c && parseFloat(c.el.style.top), info = c?.hover?.(px - l, py - t, target);
     if (!info) return hide();
     const part = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
     const own = nameOf(c);
@@ -252,8 +252,11 @@ economix.wall = (() => {
       ...(!own || own === C.names().at(-1) ? [] : [part('i', '', 'as known on ' + economix.bar.when(own))]));
     tip.hidden = false;
     const w = tip.offsetWidth, h = tip.offsetHeight;
-    tip.style.left = clamp(px + 14 + w > W ? px - w - 12 : px + 14, 0, Math.max(0, W - w)) + 'px';
-    tip.style.top = clamp(py + 14 + h > H ? py - h - 10 : py + 14, 0, Math.max(0, H - h)) + 'px';
+    const left = finger ? px - w - 18 : px + 14 + w > W ? px - w - 12 : px + 14;
+    const above = py - h - 24;
+    const top = finger ? (above >= 0 || left >= 0 ? above : py + 24) : py + 14 + h > H ? py - h - 10 : py + 14;
+    tip.style.left = clamp(left, 0, Math.max(0, W - w)) + 'px';
+    tip.style.top = clamp(top, 0, Math.max(0, H - h)) + 'px';
     cross.hidden = info.x == null;
     if (info.x != null) Object.assign(cross.style, { left: l + info.x + 'px', top: t + info.y + 'px', height: info.h + 'px' });
   }

@@ -154,11 +154,12 @@ The wall works like a large map viewer:
 - When zoomed out, all cards fit on the screen and the page is static. It does not scroll or pan. This is also true on mobile.
 - The mouse wheel zooms the entire wall at the pointer position. On touch screens, a pinch does the same.
 - Keep the area under the pointer in view while it fits, then its group and card. Reposition it smoothly, even when the fingers move to start a new gesture.
-- On touch screens, slide one finger to track plot values. Use two fingers to pan and pinch. Double-tap to reset the zoom.
+- On touch screens, slide one finger to track plot values. Put the label above and to the left of the finger when space permits. Use two fingers to pan and pinch. Double-tap to reset the zoom.
 - Panning is possible only when the wall is zoomed in.
 - `Esc` resets the zoom.
 - **[A]** The status bar stays fixed and does not zoom.
-- **[A]** The card below the pointer can grow until it fills the wall. A map can grow six times more, because it has its own small parts.
+- Let a pinch zoom past the width and height of the screen so tables can show their plots and charts can show full detail.
+- **[A]** On desktop, wheel and keyboard zoom stop when the card fits the wall. A map can grow six times more, because it has its own small parts.
 
 Each plot uses the natural time scale of its data. One plot point is the natural interval of the data, but never less than one day: one day for daily data, one month for monthly data.
 

@@ -9,7 +9,7 @@ Open `index.html` from disk. Press **Ctrl+F** to search chart titles, series lab
 
 Use the wheel or pinch with two fingers to zoom. The wall keeps the area under the pointer in view while it fits, then its group and card. Drag with the mouse or move two fingers together to pan. You can pan and pinch at the same time.
 
-Slide one finger across a plot to track its values with the white line. Double-tap to restore the full wall. On touch-only devices the wall uses the space of the shortcut row. The shortcuts still work with a keyboard.
+Slide one finger across a plot to track its values with the white line. The label appears above and to the left of your finger where space permits. Keep pinching out after a card fills the screen to see plots inside tables and full chart details. Double-tap to restore the full wall. On touch-only devices the wall uses the space of the shortcut row. The shortcuts still work with a keyboard.
 
 **Page Up** and **Page Down** zoom in and out at the centre. The arrows pan by 15% of the view. Hold **Ctrl** to move by 75%.
 

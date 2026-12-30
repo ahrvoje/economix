@@ -121,7 +121,7 @@ text { fill: var(--text); font-family: var(--font); font-stretch: 82%; font-vari
 .probe text { font-size: 100px; }
 
 #cross { position: absolute; width: 0; border-left: 1px dashed var(--cursor); pointer-events: none; }
-#tip { position: absolute; z-index: 2; pointer-events: none; max-width: min(420px, 96vw); padding: 5px 8px; background: var(--back); border: 1px solid color-mix(in srgb, var(--text) 45%, transparent); font-size: 12px; line-height: 1.35; }
+#tip { position: absolute; z-index: 2; pointer-events: none; width: max-content; max-width: min(420px, 96vw); padding: 5px 8px; background: var(--back); border: 1px solid color-mix(in srgb, var(--text) 45%, transparent); font-size: 12px; line-height: 1.35; }
 #tip div { display: flex; gap: 8px; }
 #tip .v { color: var(--c); font-weight: 600; white-space: nowrap; min-width: 46px; }
 #tip .l { opacity: .85; }

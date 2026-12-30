@@ -25,7 +25,7 @@ economix.forms = (() => {
     while (n > 1 && width(s.slice(0, n) + '…', size) > w) n--;
     return n > 3 ? s.slice(0, n).trimEnd() + '…' : '';
   }
-  const names = card => [card.title, card.short];
+  const names = card => [card.title, ...(card.short?.split('|') ?? [])];
   /* A period as text: 2026-11 -> Nov 26 */
   function period(p) {
     const [y, m, d] = p.split('-');
@@ -335,7 +335,13 @@ economix.forms = (() => {
     return traces.finish(s, cell);
   }
   /* Name over a mosaic, if there is room */
-  const over = (card, w, h) => { const size = clamp(Math.min(h * 0.4, w / 5), 6, 9), t = fit(names(card).reverse(), w - 4, size, true); return t && h > 12 ? R(1, 1, width(t, size, true) + 3, size + 2, 'class="cover"') + T(2.5, size + 0.5, t, size, 'b') : ''; };
+  function over(card, w, h) {
+    if (h <= 12) return '';
+    const labels = names(card).slice(1), t = fit(labels, w - 4, 6, true);
+    if (!t) return '';
+    const size = clamp(Math.min(h * 0.4, (w - 4) / width(t, 1, true)), 6, 9);
+    return R(1, 1, width(t, size, true) + 3, size + 2, 'class="cover"') + T(2.5, size + 0.5, t, size, 'b');
+  }
 
   /* ---------- table: categories by indicators ---------- */
 
@@ -432,7 +438,20 @@ economix.forms = (() => {
     /* The end of each line. A past curve shows the change from that date to now. */
     const ends = live.map((c, i) => { const [, v, l] = c.pts.at(-1), move = one && i ? high - v : l.last - (l.prev ?? l.last); return { ...l, cls: c.cls, label: c.label, spec: `${l.spec}|${i}`, last: v, lastText: C.text(v, unit, dp), est: [], up: card.contract ? move : Math.round(move * 100), stepText: one && !i ? '' : delta(move), state: one && i ? C.state(Math.sign(move) * (l.rule.up || 1)) : l.state }; });
     const tip = p => ({ title: card.title, rows: ends.map(e => ({ state: e.cls, value: e.lastText, label: `${e.label.split('|')[0]} ${name(now.at(-1)[0])} ${e.stepText}` })), ...p });
-    if (n === 0) return mosaic(card, now.map(p => p[2]), w, h, () => tip(), { columns: w > h ? now.length : 1 });
+    if (n === 0) {
+      if (!card.contract) return mosaic(card, now.map(p => p[2]), w, h, () => tip(), { columns: w > h ? now.length : 1 });
+      /* Even the first settlement has a curve across deliveries. A single
+         contract may have no prior settlement to draw as a history. */
+      const prices = now.map(p => p[1]), low = Math.min(...prices), span = Math.max(...prices) - low;
+      const top = h > 12 ? Math.min(h * 0.4, 9) + 2 : 0, height = h - top;
+      const X = i => (i + 0.5) * w / now.length, Y = v => top + 1 + (height - 2) * (span ? 1 - (v - low) / span : 0.5);
+      const tiles = mosaic(card, now.map(p => ({ ...p[2], trend: false })), w, h, (l, i) => ({
+        title: card.title + ', ' + name(now[i][0]), x: X(i), y: 0, h,
+        rows: [{ state: live[0].cls, value: C.text(prices[i], unit, dp), label: dated(now[i][3]) }]
+      }), { columns: now.length });
+      if (height >= 3) tiles.svg += `<path class="trend" d="M${prices.map((v, i) => f1(X(i)) + ',' + f1(Y(v))).join(' ')}"/>`;
+      return tiles;
+    }
     const size = n === 1 ? clamp(Math.min(h / 5.5, w / 12), 8, 10.5) : clamp(Math.min(w / 24, h / 11), 9, 14), axes = n > 1;
     let side = '';
     if (n === 3) {                                                          // exact values beside the plot

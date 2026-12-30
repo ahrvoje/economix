@@ -312,6 +312,26 @@ class Page(unittest.TestCase):
                 self.assertTrue(value, inputs)
         self.assertEqual([r[2] for r in rows["lme_gbp"]], [r[2] + ["fx.gbpusd"] for r in rows["eu_raw"]])
 
+    def test_market_visibility(self):
+        """The overview identifies each market before the reader zooms or searches."""
+        for screen in ("phone", "desktop"):
+            p = self.open(screen)
+            for term, ids in (("electricity futures", [f"power_futures_{k}" for k in "wmqy"]),
+                              ("industrial metal", ["eu_raw", "lme_gbp", "cn_metals", "copper_venues"]),
+                              ("milk", ["milk", "dairy"]), ("animal feed", ["feed"]),
+                              ("agricultural", ["crops"]), ("industrial electricity", ["industry_power"]),
+                              ("industrial gas", ["industry_gas"]), ("freight", ["baltic_dry", "container_freight"]),
+                              ("inflation forwards", ["inflation_forwards"]), ("national wage growth", ["wage_growth"])):
+                p.fill("#search", term)
+                for cid in ids:
+                    with self.subTest(screen=screen, card=cid):
+                        self.assertTrue(p.is_visible("#hit-" + cid))
+                        card = p.locator(f"section[data-id={cid}]")
+                        self.assertTrue(card.locator("text.b").count(), "missing overview label")
+                        if cid.startswith("power_futures"):
+                            self.assertTrue(card.locator("path.line, path.trend").count())
+            p.context.close()
+
     def test_blocks(self):
         """The plots of one subject in the trios and in the commodities are exactly above each other, and one row has one height."""
         for screen in SCREENS:
@@ -480,7 +500,7 @@ class Page(unittest.TestCase):
                             c.rows.some(([,id])=>!svg.includes('data-k="'+id+'"') || !svg.includes('data-k="'+id+'@move2y~1m"')))
                             bad.push([c.id,w,h]);
                     }
-                    for (const s of ['wheat','maize','rice','soybeans']) {
+                    for (const s of ['wheat','maize','rice','soybeans','eu.milk','eu.milk_hr','eu.maize_hr','eu.feed_wheat_de','copper_ny','cn.copper','cn.aluminium']) {
                         if (!a.some(r=>r.spec==='cmd.'+s+'@move2y~1m' && r.value)) bad.push(s);
                     }
                 }
@@ -529,12 +549,24 @@ class Page(unittest.TestCase):
         p.wait_for_timeout(200)
         self.assertEqual(p.evaluate(CARDS), before)
 
+    def zoom_point(self, p, factor):
+        """Find a grip with room for the whole domain. A layout change can move any card."""
+        return p.evaluate("""k => {
+            const b = wall.getBoundingClientRect();
+            for (const frame of document.querySelectorAll('.frame')) {
+                const r = frame.getBoundingClientRect(), x = Math.round(r.left + r.width / 2);
+                const y = r.top === b.top ? b.top + 1 : r.bottom === b.bottom ? b.bottom - 1 : Math.round(r.top + r.height / 2);
+                if (x - k * (x - r.left) >= b.left && x + k * (r.right - x) <= b.right &&
+                    y - k * (y - r.top) >= b.top - 2 && y + k * (r.bottom - y) <= b.bottom + 2) return [x, y];
+            }
+        }""", factor)
+
     def test_zoom(self):
         """Where the area fits without a correction, keep the point fixed. Esc restores the full wall."""
         p = self.open()
         before = p.evaluate(CARDS)
         top = p.locator("#wall").bounding_box()["y"]
-        for x, y in ((1500, 680), (1919, top + 1)):
+        for x, y in (self.zoom_point(p, 2.62), (1919, top + 1)):
             under = "([x, y]) => { const s = document.elementFromPoint(x, y).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (x - r.x) / r.width, (y - r.y) / r.height, r.width]; }"
             a = p.evaluate(under, [x, y])
             p.mouse.move(x, y)
@@ -560,18 +592,19 @@ class Page(unittest.TestCase):
 
         def touch(kind, *points):
             cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
-        under = "() => { const s = document.elementFromPoint(850, 450).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (850 - r.x) / r.width, r.width]; }"
-        a = p.evaluate(under)
-        touch("touchStart", (830, 450), (870, 450))
+        cx, cy = self.zoom_point(p, 2)
+        under = "([x,y]) => { const s = document.elementFromPoint(x,y).closest('section'), r = s.getBoundingClientRect(); return [s.dataset.id, (x - r.x) / r.width, r.width]; }"
+        a = p.evaluate(under, [cx, cy])
+        touch("touchStart", (cx - 20, cy), (cx + 20, cy))
         for k in range(1, 5):
-            touch("touchMove", (830 - 5 * k, 450), (870 + 5 * k, 450))
+            touch("touchMove", (cx - 20 - 5 * k, cy), (cx + 20 + 5 * k, cy))
         p.wait_for_timeout(250)
-        b = p.evaluate(under)
+        b = p.evaluate(under, [cx, cy])
         self.assertEqual(a[0], b[0])
         self.assertAlmostEqual(a[1], b[1], delta=0.02)
         self.assertGreater(b[2], a[2] * 1.5)
         x = p.evaluate("id => document.querySelector(`section[data-id=${id}]`).getBoundingClientRect().x", b[0])
-        touch("touchMove", (840, 470), (920, 470))
+        touch("touchMove", (cx - 10, cy + 20), (cx + 70, cy + 20))
         touch("touchEnd")
         p.wait_for_timeout(200)
         card = p.locator(f"section[data-id={b[0]}]")
@@ -599,9 +632,17 @@ class Page(unittest.TestCase):
         finger("touchMove", 200)
         p.wait_for_function("x=>cross.getBoundingClientRect().x > x", arg=x, timeout=2000)
         self.assertAlmostEqual(p.locator("#cross").bounding_box()["x"] - x, 100, delta=5)
+        finger("touchMove", 340)
+        p.wait_for_function("() => cross.getBoundingClientRect().x > 310", timeout=2000)
+        tip = p.locator("#tip").bounding_box()
+        self.assertLess(tip["x"] + tip["width"], 340)
+        self.assertLess(tip["y"] + tip["height"], y)
         finger("touchEnd", None)
         self.assertEqual(p.locator("section.chosen").bounding_box(), r)
         p.touchscreen.tap(100, y)
+        tip = p.locator("#tip").bounding_box()
+        self.assertGreaterEqual(tip["x"], 0)
+        self.assertLess(tip["y"] + tip["height"], y)
         self.assertTrue(p.evaluate(STATE)["zoomed"])
         p.touchscreen.tap(105, y)
         self.assertFalse(p.evaluate(STATE)["zoomed"])
@@ -612,6 +653,26 @@ class Page(unittest.TestCase):
         self.assertTrue(p.evaluate(STATE)["zoomed"])
         p.mouse.dblclick(150, 300)
         self.assertFalse(p.evaluate(STATE)["zoomed"])
+
+    def test_pinch_past_fit(self):
+        """A new grip can enlarge a full-screen card until all its details are available."""
+        p = self.open("phone")
+        cdp = p.context.new_cdp_session(p)
+        for cid, query in (("region_table", "Croatia and wider region"), ("milk", "milk")):
+            p.fill("#search", query)
+            p.tap("#hit-" + cid)
+            card = p.locator("section.chosen")
+            self.assertEqual(card.get_attribute("data-id"), cid)
+            for _ in range(2):
+                r = card.bounding_box()
+                for kind, radius in (("touchStart", 40), ("touchMove", 90), ("touchEnd", 0)):
+                    points = [{"x": 195 + sign * radius, "y": 420, "id": i} for i, sign in enumerate((-1, 1))]
+                    cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points if radius else []})
+                p.wait_for_function("() => !stage.style.transform", timeout=2000)
+                self.assertGreater(card.bounding_box()["width"], r["width"] * 2)
+            self.assertTrue(card.locator("path.line").count())
+            if cid == "milk":
+                self.assertIn("days old", card.text_content())
 
     def test_live_touches(self):
         """A missed release, cancellation or new grip must not cause a zoom or pan jump."""

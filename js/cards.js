@@ -1,6 +1,6 @@
 'use strict';
 /* The registry: the only list of cards. Layout, contexts and tests derive from it.
-   id: permanent. group: neighbours on the wall. size: weight of the area. form: see js/forms.js. title, short: long and short name.
+   id: permanent. group: neighbours on the wall. size: weight of the area. form: see js/forms.js. title, short: long name and shorter names separated by |.
    The first four lines are red, blue, yellow and magenta. A complete group can have more lines.
    Each line is ['Long name|Short', series, substitute, ...]. The first series that exists is shown.
    The text of a series is explained in js/controller.js. */
@@ -72,7 +72,7 @@ economix.cards = (() => {
   line('us_energy', 9, 'US energy prices', 'US energy', [['Oil WTI|WTI', 'en.wti'], ['Gas Henry Hub|Gas', 'en.henryhub'], ['Electricity|Power', 'en.power.us', 'en.power_price.us'], ['Gasoline|Petrol', 'en.gasoline_ny']], { rebase: true });
   line('eu_food', 9, 'EU food prices', 'EU food', [['Wheat', 'cmd.eu.wheat_fr'], ['Maize', 'cmd.eu.maize_fr'], ['Butter', 'cmd.eu.butter'], ['Pork', 'cmd.eu.pork']], { rebase: true });
   const metals = [['Copper', 'cmd.copper'], ['Aluminium|Alu', 'cmd.aluminium'], ['Nickel', 'cmd.nickel'], ['Zinc', 'cmd.zinc'], ['Lead', 'cmd.lead'], ['Tin', 'cmd.tin']];
-  line('eu_raw', 9, 'London metal prices, US cents/lb, month-end', 'LME prices', metals, { rebase: true });
+  line('eu_raw', 9, 'London industrial metals, US cents/lb, month-end', 'LME prices', metals, { rebase: true });
   line('eu_energy', 9, 'EU energy prices', 'EU energy', [['Oil Brent|Brent', 'en.brent'], ['Gas TTF|TTF', 'en.eu_lng@minus:en.eu_lng_minus_ttf'], ['Electricity DE|Power', 'en.power.de'], ['CO2 permit|CO2', 'en.eua']], { rebase: true });
   line('asia_food', 9, 'Asian food prices', 'Asia food', [['Rice', 'cmd.rice'], ['Soybeans CN|Soy', 'cmd.cn.soybeans', 'cmd.soybean_oil'], ['Palm oil|Palm', 'cmd.palm_oil'], ['Hogs CN|Hogs', 'cmd.cn.hog']], { rebase: true });
   line('asia_raw', 9, 'Asian raw material prices', 'Asia raw', [['Iron ore|Iron', 'cmd.iron_ore'], ['Steel CN|Steel', 'cmd.cn.rebar'], ['Rubber', 'cmd.rubber'], ['Lithium', 'cmd.lithium']], { rebase: true });
@@ -81,37 +81,55 @@ economix.cards = (() => {
   line('gas', 8, 'Gas, USD per mn Btu', 'Gas', [['Henry Hub, US|US', 'en.henryhub'], ['Europe|EU', 'en.gas_eu.avg'], ['LNG Japan|JP', 'en.lng_japan.avg'], ['LNG Asia, spot|Asia', 'en.lng_asia.avg']]);
   line('power', 8, 'Day-ahead electricity, large euro economies, EUR per MWh', 'Electricity', byCountry(EURO, 'en.power.{}'));
 
-  start('supply', { domain: 'commodities', natural: '1m', years: 2 });
-  futures('wti_futures', 'WTI crude oil futures, 5-day mean settlement, USD/bbl', 'WTI futures', 'M+', 12, 'en.wti.futures.m');
-  futures('gas_futures', 'Henry Hub gas futures, 5-day mean settlement, USD/MMBtu', 'Gas futures', 'M+', 12, 'en.henryhub.futures.m');
-  for (const [prefix, period, count] of [['w', 'weekly', 4], ['m', 'monthly', 6], ['q', 'quarterly', 6], ['y', 'annual', 6]])
-    futures('power_futures_' + prefix, 'German baseload electricity futures, ' + period + ', EUR/MWh', 'Power ' + period, prefix.toUpperCase() + '#', count, 'en.power.de.futures.' + prefix);
-  line('lme_gbp', 5, 'London industrial metals, converted GBP per tonne', 'LME GBP/t', metals.map(([name, id]) => [name, id + '@gbptonne:fx.gbpusd']), { rebase: true });
-  line('cn_metals', 5, 'Chinese industrial metals, CNY per tonne', 'Metals CNY/t', [['Copper', 'cmd.cn.copper'], ['Aluminium|Alu', 'cmd.cn.aluminium'], ['Rebar', 'cmd.cn.rebar'], ['Hot-rolled sheet|Sheet', 'cmd.cn.steel_sheet']], { rebase: true });
-  line('power_ring', 5, 'Day-ahead electricity, Croatia and neighbours except Bosnia, EUR/MWh', 'Power HR', byCountry(without(NEIGHBOURS, 'ba'), 'en.power.{}'));
-  line('power_cee', 4, 'Day-ahead electricity, Visegrád Four and Romania, EUR/MWh', 'Power CEE', byCountry(CEE, 'en.power.{}'));
-  line('copper_venues', 4, 'Copper, New York and London, US cents per lb', 'Copper US/UK', [['New York|NY', 'cmd.copper_ny'], ['London|LME', 'cmd.copper']]);
+  const supply = (block, options) => start('supply', { domain: 'commodities', block, natural: '1m', years: 2, ...options });
+  supply('energy_futures', { across: 2 });
+  futures('wti_futures', 'WTI crude oil futures, 5-day mean settlement, USD/bbl', 'WTI futures|WTI fut', 'M+', 12, 'en.wti.futures.m');
+  futures('gas_futures', 'Henry Hub gas futures, 5-day mean settlement, USD/MMBtu', 'Gas futures|Gas fut', 'M+', 12, 'en.henryhub.futures.m');
+  for (const [prefix, period, count] of [['w', 'weekly', 4], ['m', 'monthly', 6], ['q', 'quarterly', 6], ['y', 'annual', 6]]) {
+    const rank = prefix.toUpperCase();
+    futures('power_futures_' + prefix, 'German baseload electricity futures, ' + period + ', EUR/MWh', 'Power futures ' + rank + '|Elec fut ' + rank + '|Pwr ' + rank, rank + '#', count, 'en.power.de.futures.' + prefix);
+  }
+
+  supply('metals');
+  line('lme_gbp', 5, 'London industrial metals, converted GBP per tonne', 'LME GBP/t|LME £|LME', metals.map(([name, id]) => [name, id + '@gbptonne:fx.gbpusd']), { rebase: true });
+  line('cn_metals', 5, 'Chinese industrial metals, CNY per tonne', 'Metals CNY/t|CN metals|CN ¥', [['Copper', 'cmd.cn.copper'], ['Aluminium|Alu', 'cmd.cn.aluminium'], ['Rebar', 'cmd.cn.rebar'], ['Hot-rolled sheet|Sheet', 'cmd.cn.steel_sheet']], { rebase: true });
+  line('power_ring', 5, 'Day-ahead electricity, Croatia and neighbours except Bosnia, EUR/MWh', 'Power HR', byCountry(without(NEIGHBOURS, 'ba'), 'en.power.{}'), { block: 'power' });
+  line('power_cee', 4, 'Day-ahead electricity, Visegrád Four and Romania, EUR/MWh', 'Power CEE|CEE', byCountry(CEE, 'en.power.{}'), { block: 'power' });
+  line('copper_venues', 4, 'Industrial metals, New York and London copper, US cents per lb', 'Copper US/UK|Cu NY/LME|Cu', [['New York|NY', 'cmd.copper_ny'], ['London|LME', 'cmd.copper']]);
   line('precious', 6, 'Precious metal prices', 'Precious', [['Gold', 'cmd.gold'], ['Silver', 'cmd.silver'], ['Platinum|Plat', 'cmd.platinum'], ['Palladium|Pall', 'cmd.palladium']], { rebase: true });
+
+  supply('food');
   line('fao', 4, 'FAO world food prices, 2014–16 = 100', 'FAO food', [['Cereals', 'cmd.fao.cereals'], ['Oils', 'cmd.fao.oils'], ['Meat', 'cmd.fao.meat'], ['Dairy', 'cmd.fao.dairy']]);
-  line('crops', 4, 'Agricultural prices, grain and oilseeds, USD per tonne', 'Grain and soy', [['Wheat', 'cmd.wheat.avg'], ['Maize', 'cmd.maize.avg'], ['Soybeans|Soy', 'cmd.soybeans.avg'], ['Soybean meal|Meal', 'cmd.soybean_meal']]);
-  line('feed', 5, 'Animal feed prices, Europe, EUR per tonne', 'Animal feed', [['Wheat DE', 'cmd.eu.feed_wheat_de'], ['Barley IT', 'cmd.eu.feed_barley_it'], ['Maize HR', 'cmd.eu.maize_hr'], ['Oats AT', 'cmd.eu.feed_oats_at'], ['Maize HU', 'cmd.eu.maize_hu']]);
+  line('crops', 4, 'Agricultural prices, grain and oilseeds, USD per tonne', 'Grain and soy|Grain', [['Wheat', 'cmd.wheat.avg'], ['Maize', 'cmd.maize.avg'], ['Soybeans|Soy', 'cmd.soybeans.avg'], ['Soybean meal|Meal', 'cmd.soybean_meal']]);
+  line('feed', 5, 'Animal feed prices, Europe, EUR per tonne', 'Animal feed|Feed', [['Wheat DE', 'cmd.eu.feed_wheat_de'], ['Barley IT', 'cmd.eu.feed_barley_it'], ['Maize HR', 'cmd.eu.maize_hr'], ['Oats AT', 'cmd.eu.feed_oats_at'], ['Maize HU', 'cmd.eu.maize_hu']]);
   line('livestock', 4, 'Pork, eggs and chicken, EUR per 100 kg', 'Livestock', [['Pork HR', 'cmd.eu.pork_hr'], ['Pork EU', 'cmd.eu.pork'], ['Eggs HR', 'cmd.eu.eggs_hr'], ['Eggs EU', 'cmd.eu.eggs'], ['Chicken EU', 'cmd.eu.chicken']]);
-  line('milk', 5, 'Raw milk prices paid to farmers, EUR per 100 kg', 'Raw milk', byCountry('hr si hu it at de eu', k => k === 'eu' ? 'cmd.eu.milk' : 'cmd.eu.milk_' + k));
-  line('dairy', 4, 'EU dairy products, EUR per 100 kg', 'EU dairy', [['Butter', 'cmd.eu.butter'], ['Gouda', 'cmd.eu.gouda'], ['Skimmed powder|Powder', 'cmd.eu.milk_powder'], ['Raw milk|Milk', 'cmd.eu.milk']], { rebase: true });
+  line('milk', 5, 'Raw milk prices paid to farmers, EUR per 100 kg', 'Raw milk|Milk', byCountry('hr si hu it at de eu', k => k === 'eu' ? 'cmd.eu.milk' : 'cmd.eu.milk_' + k));
+  line('dairy', 4, 'EU dairy products, EUR per 100 kg', 'EU dairy|Dairy', [['Butter', 'cmd.eu.butter'], ['Gouda', 'cmd.eu.gouda'], ['Skimmed powder|Powder', 'cmd.eu.milk_powder'], ['Raw milk|Milk', 'cmd.eu.milk']], { rebase: true });
   line('softs', 3, 'Tropical crop prices', 'Crop prices', [['Coffee', 'cmd.coffee_arabica'], ['Cocoa', 'cmd.cocoa'], ['Sugar', 'cmd.sugar'], ['Cotton', 'cmd.cotton']], { rebase: true });
   line('fertilisers', 2.5, 'Fertilisers, USD per tonne', 'Fertiliser', [['Urea', 'cmd.urea'], ['DAP', 'cmd.dap'], ['Potash', 'cmd.potash'], ['Phosphate|Phos', 'cmd.phosphate']], { rebase: true });
+
+  supply('fuel');
   line('oil_stocks', 4, 'US oil inventories, thousand barrels', 'US oil stocks', [['Crude', 'en.us_crude_stocks'], ['Reserve|SPR', 'en.us_spr'], ['Gasoline|Petrol', 'en.us_gasoline_stocks'], ['Distillate|Diesel', 'en.us_distillate_stocks']], { rebase: true });
   line('gas_stocks', 4, 'Gas storage in Europe, % full', 'Gas storage', [['EU', 'en.gas_storage.eu'], ['Germany|DE', 'en.gas_storage.de'], ['Italy|IT', 'en.gas_storage.it'], ['Austria|AT', 'en.gas_storage.at']]);
   line('gas_from', 3, 'EU gas imports by origin, million m³', 'EU gas imports', [['Norway|NO', 'en.eu_gas_from.no'], ['Russia|RU', 'en.eu_gas_from.ru'], ['Algeria|DZ', 'en.eu_gas_from.dz'], ['LNG', 'en.eu_lng_imports']]);
   line('oil_balance', 3, 'World oil, mn barrels per day', 'Oil balance', [['Supply', 'en.oil_supply'], ['Demand', 'en.oil_demand']]);
   line('oil_output', 3, 'Oil supply, million barrels per day', 'Oil output', [['US', 'en.oil_output.us'], ['Saudi Arabia|SA', 'en.oil_output.sa'], ['Russia|RU', 'en.oil_output.ru'], ['Iraq|IQ', 'en.oil_output.iq']]);
   line('pump', 3, 'Petrol prices with tax, EUR per 1,000 litres', 'Petrol 95', byCountry('hr si hu it de', 'en.petrol.{}'));
-  table('cmd_perf', 30, 'Commodity prices and % changes', 'Price Δ %', [['Brent', 'en.brent'], ['WTI', 'en.wti'], ['Henry Hub', 'en.henryhub'], ['LNG Europe', 'en.eu_lng'], ['Electricity DE', 'en.power.de'], ['CO2', 'en.eua'], ['Gasoline', 'en.gasoline_ny'], ['Diesel', 'en.diesel_ny'], ['Gold', 'cmd.gold'], ['Silver', 'cmd.silver'], ['Platinum', 'cmd.platinum'], ['Copper', 'cmd.copper'], ['Aluminium', 'cmd.aluminium'], ['Nickel', 'cmd.nickel'], ['Zinc', 'cmd.zinc'], ['Lead', 'cmd.lead'], ['Tin', 'cmd.tin'], ['Wheat US', 'cmd.wheat'], ['Maize US', 'cmd.maize'], ['Rice Thailand|Rice', 'cmd.rice'], ['Soybeans US|Soy', 'cmd.soybeans'], ['Pork US', 'cmd.us_pork'], ['Beef US', 'cmd.us_beef']], ...PERF, ['2Y', '{}@move2y~1m']);
 
-  start('supply', { domain: 'commodities', natural: '1y' });
-  line('industry_power', 5, 'Industrial electricity, band ID, EUR/kWh excl. VAT, latest half', 'Power ID', byCountry(NEIGHBOURS, 'en.industry.power.{}'));
-  line('industry_gas', 5, 'Industrial gas, band I3, EUR/kWh excl. VAT, latest half', 'Gas I3', byCountry(without(NEIGHBOURS, 'me'), 'en.industry.gas.{}'));
-  table('industry_prices', 9, 'Industrial energy, EUR/kWh excl. VAT, latest half of each year', 'Industry energy', lands(NEIGHBOURS + ' mk ' + without(CEE, 'hu') + ' de fr at eu'),
+  supply('prices');
+  table('cmd_perf', 42, 'Commodity prices and % changes', 'Price Δ %', [
+    ['Brent', 'en.brent'], ['WTI', 'en.wti'], ['Henry Hub', 'en.henryhub'], ['LNG Europe', 'en.eu_lng'], ['Electricity DE', 'en.power.de'], ['CO2', 'en.eua'], ['Gasoline', 'en.gasoline_ny'], ['Diesel', 'en.diesel_ny'],
+    ['Gold', 'cmd.gold'], ['Silver', 'cmd.silver'], ['Platinum', 'cmd.platinum'], ...metals,
+    ['Copper NY|Cu NY', 'cmd.copper_ny'], ['Copper CN|Cu CN', 'cmd.cn.copper'], ['Aluminium CN|Alu CN', 'cmd.cn.aluminium'],
+    ['Wheat US', 'cmd.wheat'], ['Maize US', 'cmd.maize'], ['Rice Thailand|Rice', 'cmd.rice'], ['Soybeans US|Soy', 'cmd.soybeans'],
+    ['Feed wheat DE|Feed DE', 'cmd.eu.feed_wheat_de'], ['Feed maize HR|Maize HR', 'cmd.eu.maize_hr'], ['Pork US', 'cmd.us_pork'], ['Beef US', 'cmd.us_beef'],
+    ['Raw milk HR|Milk HR', 'cmd.eu.milk_hr'], ['Raw milk EU|Milk EU', 'cmd.eu.milk']
+  ], ...PERF, ['2Y', '{}@move2y~1m']);
+
+  start('supply', { domain: 'commodities', block: 'power', natural: '1y' });
+  line('industry_power', 5, 'Industrial electricity, band ID, EUR/kWh excl. VAT, latest half', 'Ind. power|Ind. el.|Elec', byCountry(NEIGHBOURS, 'en.industry.power.{}'));
+  line('industry_gas', 5, 'Industrial gas, band I3, EUR/kWh excl. VAT, latest half', 'Ind. gas|Gas I3', byCountry(without(NEIGHBOURS, 'me'), 'en.industry.gas.{}'));
+  table('industry_prices', 9, 'Industrial energy, EUR/kWh excl. VAT, latest half of each year', 'Industry energy|Ind. energy|Ind. E', lands(NEIGHBOURS + ' mk ' + without(CEE, 'hu') + ' de fr at eu'),
     ['Electricity ID|Power', 'en.industry.power.{}'], ['Gas I3|Gas', 'en.industry.gas.{}']);
 
   /* ---------- currencies ---------- */
@@ -141,11 +159,11 @@ economix.cards = (() => {
   line('food', 4, 'Consumer food inflation, y/y', 'Food CPI', byCountry(MAIN, '{}.cpi.food@yoy', '{}.cpi_yoy.food'));
   line('ppi', 5, 'Producer prices, y/y', 'PPI', byCountry('us ea cn jp', '{}.ppi@yoy', '{}.ppi_yoy'));
   line('wages', 5, 'National wage growth, y/y', 'Wages', byCountry(MAIN, ...WAGES));
-  line('wages_euro', 4, 'Hourly wage growth, large euro economies, y/y', 'Wages euro', byCountry(EURO, ...WAGES));
-  line('wages_ring', 5, 'Wage growth, Croatia and neighbours, y/y', 'HR wages', byCountry(NEIGHBOURS, ...WAGES));
-  line('ex_yu_wages', 4, 'Wage growth, ex-Yugoslavia, y/y', 'Wages ex-YU', byCountry(EX_YU, ...WAGES));
-  line('wages_cee', 4, 'Hourly wage growth, Visegrád Four and Romania, y/y', 'Wages CEE', byCountry(CEE, ...WAGES));
-  quotes('wage_growth', 10, 'National wage growth in Europe, y/y, %', 'Wages Europe', (EU_ALL + ' rs ba me mk al gb no is').split(' ').map(k => {
+  line('wages_euro', 4, 'Hourly wage growth, large euro economies, y/y', 'Wages euro|€ wages', byCountry(EURO, ...WAGES));
+  line('wages_ring', 5, 'Wage growth, Croatia and neighbours, y/y', 'HR wages|HR pay', byCountry(NEIGHBOURS, ...WAGES));
+  line('ex_yu_wages', 4, 'Wage growth, ex-Yugoslavia, y/y', 'Wages ex-YU|YU pay', byCountry(EX_YU, ...WAGES));
+  line('wages_cee', 4, 'Hourly wage growth, Visegrád Four and Romania, y/y', 'Wages CEE|CEE pay', byCountry(CEE, ...WAGES));
+  quotes('wage_growth', 10, 'National wage growth in Europe, y/y, %', 'Wages Europe|Eur. pay', (EU_ALL + ' rs ba me mk al gb no is').split(' ').map(k => {
     if (k === 'be') return ['Belgium, per employee', 'be.wages.per_employee@yoy'];
     if (k === 'gb') return ['UK, weekly ex bonuses', 'gb.wages@yoy'];
     if (['ba', 'me', 'mk', 'al'].includes(k)) return [NAME[k] + ', gross', k + '.wages.gross@yoy'];
@@ -159,12 +177,12 @@ economix.cards = (() => {
   line('ea_cpi', 6, 'Euro area consumer prices, y/y', 'EA CPI', [['Headline|All', 'ea.cpi@yoy'], ['Core', 'ea.cpi.core@yoy'], ['Services|Serv', 'ea.cpi.services@yoy'], ['Goods', 'ea.cpi.goods@yoy']]);
   line('ea_parts', 5, 'Euro area inflation by source, points', 'EA parts', [['Services|Serv', 'ea.cpi_contrib.services'], ['Goods', 'ea.cpi_contrib.goods'], ['Food', 'ea.cpi_contrib.food'], ['Energy|En', 'ea.cpi_contrib.energy']]);
   line('ea_trend', 4, 'Euro area underlying inflation, y/y', 'EA core CPI', [['Supercore|Super', 'ea.cpi_yoy.supercore'], ['Trimmed|Trim', 'ea.cpi_yoy.trimmed'], ['Median', 'ea.cpi_yoy.median'], ['PCCI', 'ea.cpi_yoy.pcci']]);
-  line('us_wages', 4, 'US wages, y/y', 'US wages', [['Hourly pay|Pay', 'us.wages@yoy'], ['Tracker|Track', 'us.wages_yoy.tracker'], ['Job changers|Move', 'us.wages_yoy.switchers'], ['Private pay ECI|ECI', 'us.labour_cost.wages@yoy', 'us.labour_cost.wages.nsa@yoy']]);
-  line('ea_wages', 4, 'Euro area wages, y/y', 'EA wages', [['Negotiated|Deal', 'ea.wages_yoy.negotiated'], ['Per employee|Pay', 'ea.wages.per_employee@yoy'], ['Tracker|Track', 'ea.wage_tracker'], ['Unit cost|ULC', 'ea.ulc@yoy']]);
+  line('us_wages', 4, 'US wages, y/y', 'US wages|US pay', [['Hourly pay|Pay', 'us.wages@yoy'], ['Tracker|Track', 'us.wages_yoy.tracker'], ['Job changers|Move', 'us.wages_yoy.switchers'], ['Private pay ECI|ECI', 'us.labour_cost.wages@yoy', 'us.labour_cost.wages.nsa@yoy']]);
+  line('ea_wages', 4, 'Euro area wages, y/y', 'EA wages|EA pay', [['Negotiated|Deal', 'ea.wages_yoy.negotiated'], ['Per employee|Pay', 'ea.wages.per_employee@yoy'], ['Tracker|Track', 'ea.wage_tracker'], ['Unit cost|ULC', 'ea.ulc@yoy']]);
   line('exp_us', 5, 'US expected inflation, %', 'US exp. CPI', [['Michigan 1y|UM 1y', 'exp.us.umich_1y'], ['Michigan 5y|UM 5y', 'exp.us.umich_5y'], ['NY Fed 1y|NY 1y', 'exp.us.sce_infl_1y'], ['NY Fed 3y|NY 3y', 'exp.us.sce_infl_3y']]);
   line('exp_ea', 4, 'Euro area expected inflation, %', 'EA exp. CPI', [['Felt now|Now', 'exp.ea.ces_infl_past'], ['In 1 year|1y', 'exp.ea.ces_infl_1y'], ['In 3 years|3y', 'exp.ea.ces_infl_3y'], ['In 5 years|5y', 'exp.ea.ces_infl_5y']]);
   line('exp_market', 5, 'Break-even inflation', 'Break-even', [['US 5y', 'us.y5@minus:us.real.y5'], ['US 10y', 'us.y10@minus:us.real.y10'], ['US 5y5y', 'us.bei.5y5y'], ['UK 10y', 'gb.bei.y10']]);
-  line('inflation_forwards', 6, 'US inflation forwards, instantaneous compensation, %', 'Infl forwards',
+  line('inflation_forwards', 6, 'US inflation forwards, instantaneous compensation, %', 'Infl forwards|Infl fwd',
     [2, 5, 10, 20].map(y => [y + 'y ahead|' + y + 'y', 'us.bei.fwd' + y]), { implied: true });
   line('exp_firms', 3, 'Firms planning price changes, net balance', 'Price plans', byCountry('ea de fr es', 'exp.{}.selling_prices'));
   line('us_pipe', 4, 'US input prices and labour costs, y/y', 'US input costs', [['Imports|Imp', 'us.import_prices.core@yoy'], ['Intermediate|Mid', 'us.ppi.intermediate@yoy'], ['Producer|PPI', 'us.ppi.core@yoy'], ['Labour|ULC', 'us.ulc@yoy']]);
@@ -356,8 +374,8 @@ economix.cards = (() => {
   line('straits', 5, 'Ships per day in the straits', 'Straits', [['Suez', 'ship.suez'], ['Bab el-Mandeb|Bab', 'ship.bab_el_mandeb'], ['Hormuz|Horm', 'ship.hormuz'], ['Panama|Pan', 'ship.panama']]);
   line('straits_east', 4, 'Ships per day: other routes', 'Routes', [['Malacca|Mal', 'ship.malacca'], ['Taiwan|TW', 'ship.taiwan'], ['Good Hope|Cape', 'ship.good_hope'], ['Bosporus|Bosp', 'ship.bosporus']]);
   line('containers', 3, 'Container traffic at ports, % change since start', 'Port traffic', [['World', 'ship.world.containers'], ['North Europe|EU', 'ship.eu_north.containers'], ['Singapore|SG', 'ship.sg.containers']], { rebase: true });
-  line('baltic_dry', 5, 'Baltic Dry Index and dry bulk freight, points', 'Baltic Dry', [['Baltic Dry|BDI', 'ship.rate.bdi'], ['Capesize|BCI', 'ship.rate.bci'], ['Panamax|BPI', 'ship.rate.bpi'], ['Supramax|BSI', 'ship.rate.bsi']]);
-  line('container_freight', 5, 'Valencia container freight indices, Jan 2018 = 1000', 'Container freight', [['All routes|VCFI', 'ship.rate.vcfi.all'], ['W. Mediterranean|Med', 'ship.rate.vcfi.med'], ['Far East|Asia', 'ship.rate.vcfi.asia']]);
+  line('baltic_dry', 5, 'Baltic Dry Index and dry bulk freight, points', 'Baltic Dry|BDI', [['Baltic Dry|BDI', 'ship.rate.bdi'], ['Capesize|BCI', 'ship.rate.bci'], ['Panamax|BPI', 'ship.rate.bpi'], ['Supramax|BSI', 'ship.rate.bsi']]);
+  line('container_freight', 5, 'Valencia container freight indices, Jan 2018 = 1000', 'Container freight|VCFI', [['All routes|VCFI', 'ship.rate.vcfi.all'], ['W. Mediterranean|Med', 'ship.rate.vcfi.med'], ['Far East|Asia', 'ship.rate.vcfi.asia']]);
   line('ru_oil', 3, 'Russian oil sales per day', 'RU oil', [['China|CN', 'strat.ru.oil_to.cn'], ['India|IN', 'strat.ru.oil_to.in'], ['Turkey|TR', 'strat.ru.oil_to.tr'], ['EU', 'strat.ru.oil_to.eu']]);
   line('conflict', 3, 'Deaths in conflicts per month', 'Conflicts', [['World', 'strat.world.conflict_deaths'], ['Ukraine|UA', 'strat.ua.conflict_deaths'], ['Gaza + West Bank|PS', 'strat.ps.conflict_deaths'], ['Sudan|SD', 'strat.sd.conflict_deaths']]);
   line('military', 3, 'Military spending, % of GDP', 'Military', byCountry('us ru cn il', 'strat.{}.military_gdp'));
